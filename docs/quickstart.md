@@ -102,7 +102,7 @@ Each scene writes to `<out>/<scene_name>/`:
 Stage 5 reshapes soft parts (robes, cloaks, scarves) only as far as needed to resolve intersections, within a budget: by default each vertex may move up to 3.8% of the base model's bounding-box diagonal (less on stiff shells). `--flex` scales that budget, the cage drift limit, and inversely the pull back to the input shape. Rigid parts are never reshaped.
 
 - **`1.0` (default):** The balance between fit and shape fidelity used for the published benchmarks.
-- **Above 1 (e.g. `2`):** Use when an inner layer still pokes through an outer one, such as a robe collar showing through a scarf. Above 1, Stage 5 also fades out the larger lifts that would drag a soft part sideways or down under an overhang (e.g. a scarf under hair), so knit and cloth patterns don't smear, at the cost of a few more intersections hidden under the outer layer. Start with `1.5`–`2`: much higher values let shells crease visibly.
+- **Above 1 (e.g. `2`):** Use when an inner layer still pokes through an outer one, such as a robe collar showing through a scarf. Above 1, Stage 5 also tucks inner-layer geometry that the concept doesn't draw (such as that collar) back under the outer layer, and fades out the larger lifts that would drag a soft part sideways or down under an overhang (e.g. a scarf under hair), so knit and cloth patterns don't smear, at the cost of a few more intersections hidden under the outer layer. Start with `1.5`–`2`: much higher values let shells crease visibly.
 - **Below 1 (down to `0.25`):** Keeps authored shapes closer to the input, at the cost of more remaining intersections.
 
 Accepted range: `0.25`–`4`. The value used is recorded as `flex` in `report.json`.

@@ -23,6 +23,7 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 from scipy import sparse
+from scipy.ndimage import distance_transform_edt
 
 from rigfit.core.topology import vertex_normals, weld
 from rigfit.core.types import Mesh
@@ -674,9 +675,10 @@ def deform_contact_stage5(
     stage4_by_name: dict[str, Mesh] = {m.name: m for m in meshes_in}
     rest_verts_by_name: dict[str, np.ndarray] = {m.name: m.vertices.copy() for m in meshes_in}
     max_cum_disp = flex * 0.038 * b_scale
-    # Above the default budget Stage 5B also fades out the larger layer lifts that would smear a layer, i.e. drag it
-    # sideways or down under an overhang. The default output is unchanged.
-    guard_lifts = flex > DEFAULT_FLEX
+    # Above the default budget Stage 5B also tucks inner-layer geometry that the concept doesn't draw back under the
+    # outer layer, and fades out the larger layer lifts that would smear a layer, i.e. drag it sideways or down under
+    # an overhang. The default output is unchanged.
+    refine_layers = flex > DEFAULT_FLEX
     if flex != DEFAULT_FLEX:
         print(
             f"  [Stage 5] Deformation budget flex={flex:g}: soft parts may move up to "
@@ -1337,6 +1339,97 @@ def deform_contact_stage5(
             )
         return m_cur
 
+    concept_gap_px: dict[str, torch.Tensor] = {}
+
+    def _tuck_exposed_inner(mb_in: Mesh, bname: str, pname: str, outer_bvh: WarpMeshBVH, rounds: int = 4) -> Mesh:
+        """Tuck inner-layer geometry that shows through the outer layer where the concept doesn't draw it.
+
+        A vertex of `bname` is exposed when it lies near `pname`, projects onto concept pixels labelled `pname`
+        outside `bname`'s own concept mask, and is unoccluded towards that camera. The tuck only runs when the
+        exposed vertices sit well inside `pname`'s region (median distance from `bname`'s mask of at least 4% of
+        the concept frame), i.e. geometry the concept doesn't have at all, like a robe's extra collar poking out
+        above a scarf. Exposures along `bname`'s own outline are fitting offsets, and pulling them under `pname`
+        would dent it. Exposed vertices move to just inside `pname`'s nearest surface, within `bname`'s
+        deformation budget. The tuck is kept only if it hides at least half of them; a partial tuck would only
+        add hidden intersections.
+        """
+        bkey_in = _base_part_key(bname)
+        cid_out = part_cls_id.get(_base_part_key(pname), -1)
+        pg_in = grounding.parts.get(bkey_in)
+        if cid_out < 1 or pg_in is None:
+            return mb_in
+        if bkey_in not in concept_gap_px:
+            concept_gap_px[bkey_in] = torch.stack([
+                torch.tensor(
+                    distance_transform_edt(~np.asarray(pg_in.masks_union[vn], dtype=bool)),
+                    device=device, dtype=torch.float32,
+                )
+                for vn in vnames
+            ])
+        gap_px = concept_gap_px[bkey_in]
+        occluders = [base_bvh, outer_bvh] + [bv for nm, bv in hi_bvhs.items() if nm not in (bname, pname)]
+        m_cur = mb_in
+        n_first = n_last = 0
+        for r in range(rounds + 1):
+            vt = torch.tensor(np.ascontiguousarray(m_cur.vertices, dtype=np.float32), device=device)
+            self_bvh = WarpMeshBVH(m_cur.vertices.astype(np.float32), m_cur.faces.astype(np.int32), device=device)
+            d_out, cp_out, _ = outer_bvh.query_unsigned(vt, max_dist=0.08 * b_scale)
+            near = d_out < 0.04 * b_scale
+            exposed = torch.zeros(len(vt), dtype=torch.bool, device=device)
+            exposed_gap = torch.zeros(len(vt), device=device)
+            for vi in range(len(vnames)):
+                r_t, bu, u_t, bv = cam_proj_list[vi]
+                px_u = torch.clamp((vt @ r_t + bu).long(), 0, S - 1)
+                px_v = torch.clamp((vt @ u_t + bv).long(), 0, S - 1)
+                cand = near & (lbl_maps_t[vi, px_v, px_u] == cid_out) & (gap_px[vi, px_v, px_u] > 4.0)
+                if not bool(cand.any().item()):
+                    continue
+                ci = torch.nonzero(cand, as_tuple=False).squeeze(-1)
+                rd = cam_rays_t[vi].expand(ci.numel(), 3).contiguous()
+                ro = vt[ci] + 0.0008 * b_scale * rd
+                hidden = torch.zeros(ci.numel(), dtype=torch.bool, device=device)
+                for occ in occluders + [self_bvh]:
+                    _, f_hit, _ = occ.raycast(ro, rd)
+                    hidden |= f_hit >= 0
+                ce = ci[~hidden]
+                exposed[ce] = True
+                exposed_gap[ce] = torch.maximum(exposed_gap[ce], gap_px[vi, px_v[ce], px_u[ce]])
+            n_last = int(exposed.sum().item())
+            if r == 0:
+                n_first = n_last
+                if n_first and float(exposed_gap[exposed].median().item()) < 0.04 * S:
+                    return mb_in
+            if n_last == 0 or r == rounds:
+                break
+            ei = torch.nonzero(exposed, as_tuple=False).squeeze(-1)
+            dv = cp_out[ei] - vt[ei]
+            dv = dv + 0.0045 * b_scale * dv / torch.linalg.norm(dv, dim=-1, keepdim=True).clamp(min=1e-9)
+            ei_np = ei.cpu().numpy()
+            push = np.zeros_like(m_cur.vertices)
+            mask = np.zeros(len(m_cur.vertices), dtype=bool)
+            push[ei_np] = dv.cpu().numpy()
+            mask[ei_np] = True
+            m_cur = _smooth_push_welded(
+                m_cur, push, mask, max_step_m=0.014 * b_scale, smooth_radius_m=0.020 * b_scale,
+                rest_verts=rest_verts_by_name[bname], max_total_disp_m=max_cum_disp_by_name[bname],
+                ref_scale=b_scale,
+            )
+        if not n_first:
+            return mb_in
+        if n_last > 0.5 * n_first:
+            print(
+                f"  [Stage 5] Left '{bname}' under '{pname}' as is: a tuck within budget only reaches "
+                f"{n_first} -> {n_last} exposed vertices",
+                flush=True,
+            )
+            return mb_in
+        print(
+            f"  [Stage 5] Tucked '{bname}' under '{pname}' where the concept shows '{pname}': "
+            f"{n_first} -> {n_last} exposed vertices",
+            flush=True,
+        )
+        return m_cur
+
     for pname in topo_names:
         m = hi_by_name[pname]
         idx_orig = pnames.index(pname)
@@ -1400,6 +1493,15 @@ def deform_contact_stage5(
                 hi_by_name[bname] = mb_under
                 hi_bvhs[bname] = WarpMeshBVH(mb_under.vertices.astype(np.float32), mb_under.faces.astype(np.int32), device=device)
 
+                # Step 1b (refine_layers): tuck what shows through `pname` where the concept doesn't draw `bname`.
+                if refine_layers:
+                    mb_tucked = _tuck_exposed_inner(mb_under, bname, pname, m_bvh_tmp)
+                    if mb_tucked is not mb_under:
+                        hi_by_name[bname] = mb_tucked
+                        hi_bvhs[bname] = WarpMeshBVH(
+                            mb_tucked.vertices.astype(np.float32), mb_tucked.faces.astype(np.int32), device=device
+                        )
+
             if pname_is_rigid:
                 continue
 
@@ -1429,7 +1531,7 @@ def deform_contact_stage5(
                         if bool(rad_hit.any().item()):
                             hi_idx = idx_norm[rad_hit].cpu().numpy()
                             push[hi_idx] = (rad_need[rad_hit, None] * nrm_base_m[idx_norm[rad_hit]]).cpu().numpy()
-                            if guard_lifts:
+                            if refine_layers:
                                 n_base_hi = nrm_base_m[idx_norm[rad_hit]].cpu().numpy()
                                 n_m_hi = vertex_normals(m.vertices.astype(np.float64), m.faces.astype(np.int32))[hi_idx]
                                 push[hi_idx] *= _overhang_lift_weight(n_base_hi, n_m_hi, up_u_np_init)[:, None]
@@ -1604,7 +1706,7 @@ def deform_contact_stage5(
                         mask = np.zeros(len(mb.vertices), dtype=bool)
                         push[vb_hit] = step_push[:, None] * w_dir_np
                         mask[vb_hit] = np.abs(step_push) > 1e-6
-                        if is_ordered and guard_lifts:
+                        if is_ordered and refine_layers:
                             n_mb = vertex_normals(mb.vertices.astype(np.float64), mb.faces.astype(np.int32))[vb_hit]
                             w_lift = np.where(in_vis_b, 1.0, _overhang_lift_weight(w_dir_np, n_mb, up_u_np_init))
                             push[vb_hit] *= w_lift[:, None]
