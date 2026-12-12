@@ -302,6 +302,20 @@ class RigFitAssemble:
                 "part_frame": (PART_FRAMES, {"default": "local"}),
                 "skip_deform": ("BOOLEAN", {"default": False}),
                 "device": (DEVICES, {"default": "cuda"}),
+                "flex": (
+                    "FLOAT",
+                    {
+                        "default": 1.0,
+                        "min": 0.25,
+                        "max": 4.0,
+                        "step": 0.25,
+                        "tooltip": (
+                            "How far RigFit may reshape soft parts to resolve intersections "
+                            "(1 = default; raise to about 2 if an inner layer still pokes "
+                            "through an outer one)"
+                        ),
+                    },
+                ),
             },
         }
 
@@ -318,6 +332,7 @@ class RigFitAssemble:
         part_frame: str = "local",
         skip_deform: bool = False,
         device: str = "cuda",
+        flex: float = 1.0,
     ) -> tuple[str, Any, str]:
         base_str = _clean_path_str(base_mesh_path)
         if not base_str:
@@ -359,6 +374,7 @@ class RigFitAssemble:
                 device=device,
                 output_mode=output_mode,
                 part_frame=part_frame,
+                flex=float(flex),
             )
         finally:
             shutil.rmtree(staging_root, ignore_errors=True)
@@ -393,6 +409,7 @@ class RigFitAssemble:
             "output_mode": output_mode,
             "part_frame": part_frame if output_mode in ("parts", "both") else None,
             "skip_deform": bool(skip_deform),
+            "flex": float(flex),
             "device": device,
             "part_count": len(part_paths),
         }

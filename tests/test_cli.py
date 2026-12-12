@@ -52,6 +52,7 @@ def test_cli_assemble_argument_parsing(tmp_path) -> None:
     assert args.device == "cuda"
     assert args.output_mode == "assembled"
     assert args.part_frame == "local"
+    assert args.flex == 1.0
 
     args_parts = parser.parse_args(
         [
@@ -61,10 +62,21 @@ def test_cli_assemble_argument_parsing(tmp_path) -> None:
             "parts",
             "--part-frame",
             "world",
+            "--flex",
+            "2",
         ]
     )
     assert args_parts.output_mode == "parts"
     assert args_parts.part_frame == "world"
+    assert args_parts.flex == 2.0
+
+
+@pytest.mark.parametrize("flex", ["0.1", "5", "nan", "inf", "soft"])
+def test_cli_assemble_rejects_invalid_flex(flex, tmp_path, capsys) -> None:
+    with pytest.raises(SystemExit) as exc:
+        build_parser().parse_args(["assemble", str(tmp_path / "scene_a"), "--flex", flex])
+    assert exc.value.code == 2
+    assert "flex must be a number from 0.25 to 4" in capsys.readouterr().err
 
 
 def test_cli_version(capsys) -> None:

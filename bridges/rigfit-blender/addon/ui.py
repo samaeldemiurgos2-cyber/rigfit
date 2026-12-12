@@ -34,6 +34,7 @@ class RIGFIT_PT_main_panel(bpy.types.Panel):
         col.prop(props, "output_mode", text="Output")
         if props.output_mode != "assembled":
             col.prop(props, "part_frame", text="Part Frame")
+        col.prop(props, "flex", text="Flex")
         col.prop(props, "run_critic", text="Run VLM Critic")
 
         actions = layout.column(align=True)

@@ -38,6 +38,7 @@ from rigfit.pipeline.crossings import (
     count_intermesh_crossings,
 )
 from rigfit.pipeline.export import export_assembled_glb, export_separated_parts
+from rigfit.pipeline.flex import DEFAULT_FLEX, validate_flex
 from rigfit.pipeline.grounding import GroundingResult
 from rigfit.pipeline.kinematics import PartKinematicSpec, build_part_kinematic_spec
 from rigfit.pipeline.vol_cage import build_volumetric_cage
@@ -552,8 +553,13 @@ def deform_contact_stage5(
     poses: dict | None = None,
     mirror_of: dict[str, str] | None = None,
     trajectory: dict | None = None,
+    flex: float = DEFAULT_FLEX,
 ) -> DeformResult:
-    """Run V5 Stage 5 rest-volume-preserving elastic contact adaptation + exact C++ ipctk polish."""
+    """Run V5 Stage 5 rest-volume-preserving elastic contact adaptation + exact C++ ipctk polish.
+
+    ``flex`` scales the soft-part deformation budget (see :mod:`rigfit.pipeline.flex`).
+    """
+    flex = validate_flex(flex)
     t_all = time.perf_counter()
     timing: dict[str, float] = {}
     pnames = [n for n, _ in posed_parts]
@@ -649,7 +655,13 @@ def deform_contact_stage5(
 
     stage4_by_name: dict[str, Mesh] = {m.name: m for m in meshes_in}
     rest_verts_by_name: dict[str, np.ndarray] = {m.name: m.vertices.copy() for m in meshes_in}
-    max_cum_disp = 0.038 * b_scale
+    max_cum_disp = flex * 0.038 * b_scale
+    if flex != DEFAULT_FLEX:
+        print(
+            f"  [Stage 5] Deformation budget flex={flex:g}: soft parts may move up to "
+            f"{100.0 * flex * 0.038:.1f}% of the body diagonal",
+            flush=True,
+        )
     part_rigidity: dict[str, float] = {m.name: 0.0 for m in meshes_in}
     max_cum_disp_by_name: dict[str, float] = {m.name: max_cum_disp for m in meshes_in}
 
@@ -821,7 +833,7 @@ def deform_contact_stage5(
             rig_k = 0.0 if open_frac > 0.025 else float(np.clip((solid_frac - 0.25) / 0.34, 0.0, 1.0))
             cage_rigidity.append(rig_k)
             part_rigidity[cage_names[k]] = rig_k
-            max_cum_disp_by_name[cage_names[k]] = (0.038 - 0.022 * rig_k) * b_scale
+            max_cum_disp_by_name[cage_names[k]] = flex * (0.038 - 0.022 * rig_k) * b_scale
             if rig_k > 0.05:
                 print(
                     f"  [Stage 5] Geometry rigidity on '{cage_names[k]}': rig={rig_k:.2f} "
@@ -1056,9 +1068,9 @@ def deform_contact_stage5(
                 #    metal armor, canopies & cushions keep crisp geometry while thin cloth drapes smoothly!
                 d_rest = (node_params[k] - c.nodes_rest) / b_scale
                 d_norm = torch.sqrt((d_rest * d_rest).sum(dim=-1) + 1e-10)
-                drift_lim = 0.032 - 0.016 * rig_k
+                drift_lim = flex * (0.032 - 0.016 * rig_k)
                 excess_drift = F.relu(d_norm - drift_lim)
-                w_rest = 16.0 + 36.0 * rig_k
+                w_rest = (16.0 + 36.0 * rig_k) / flex
                 loss = loss + w_rest * (d_rest * d_rest).mean() + (260.0 + 400.0 * rig_k) * (excess_drift * excess_drift).mean()
                 if cage_sym_pairs[k] is not None:
                     v_s, j_s = cage_sym_pairs[k]

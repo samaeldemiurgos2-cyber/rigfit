@@ -32,6 +32,7 @@ from rigfit.pipeline.export import (
     export_separated_parts,
     mirror_proper_rotation,
 )
+from rigfit.pipeline.flex import DEFAULT_FLEX, validate_flex
 from rigfit.pipeline.grounding import ground_parts_multiview
 from rigfit.pipeline.solve_pose import (
     _detect_tube_axis,
@@ -155,12 +156,14 @@ def _assemble_scene_impl(
     device: str = "cuda",
     output_mode: OutputMode = "assembled",
     part_frame: PartFrame = "local",
+    flex: float = DEFAULT_FLEX,
 ) -> dict:
     """Run Stages 1-5 (+ deterministic Quality Gate & optional Stage 6 critic) on one scene directory."""
     if output_mode not in VALID_OUTPUT_MODES:
         raise ValueError(f"Invalid output_mode {output_mode!r}; expected one of {VALID_OUTPUT_MODES}")
     if part_frame not in VALID_PART_FRAMES:
         raise ValueError(f"Invalid part_frame {part_frame!r}; expected one of {VALID_PART_FRAMES}")
+    flex = validate_flex(flex)
 
     t_total = time.perf_counter()
     pdir = Path(scene_dir)
@@ -230,6 +233,7 @@ def _assemble_scene_impl(
             device=device,
             poses=poses_cur,
             mirror_of=mirror_map_from_poses(poses_cur),
+            flex=flex,
         )
         return poses_cur, def_cur, dt34
 
@@ -345,6 +349,7 @@ def _assemble_scene_impl(
         "pair": pdir.name,
         "output_mode": output_mode,
         "part_frame": part_frame if sep_out is not None else None,
+        "flex": flex,
         "glb": str(glb_path) if glb_path is not None else None,
         "assembly_manifest": str(sep_out["manifest_path"]) if sep_out is not None else None,
         "parts_dir": str(sep_out["parts_dir"]) if sep_out is not None else None,
@@ -397,15 +402,20 @@ def assemble_scene(
     device: str = "cuda",
     output_mode: OutputMode = "assembled",
     part_frame: PartFrame = "local",
+    flex: float = DEFAULT_FLEX,
 ) -> dict:
-    """Run Stages 1-5 (+ deterministic Quality Gate & optional Stage 6 critic) with clean GPU teardown."""
+    """Run Stages 1-5 (+ deterministic Quality Gate & optional Stage 6 critic) with clean GPU teardown.
+
+    ``flex`` (0.25-4, default 1.0) scales how far Stage 5 may reshape soft parts to resolve
+    intersections; see :mod:`rigfit.pipeline.flex`.
+    """
     try:
         return _assemble_scene_impl(
             scene_dir, out_dir,
             extractor=extractor, ren=ren,
             n_stage4_steps=n_stage4_steps, n_stage5_steps=n_stage5_steps,
             run_critic=run_critic, allow_repair=allow_repair, device=device,
-            output_mode=output_mode, part_frame=part_frame,
+            output_mode=output_mode, part_frame=part_frame, flex=flex,
         )
     finally:
         gc.collect()

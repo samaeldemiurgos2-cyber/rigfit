@@ -10,6 +10,7 @@ from pathlib import Path
 from rigfit import __version__
 from rigfit.codecs import GltfCodec, StaticMeshCodec
 from rigfit.pipeline.export import VALID_OUTPUT_MODES, VALID_PART_FRAMES
+from rigfit.pipeline.flex import DEFAULT_FLEX, FLEX_MAX, FLEX_MIN, validate_flex
 
 
 def _cmd_assemble(args: argparse.Namespace) -> int:
@@ -32,6 +33,7 @@ def _cmd_assemble(args: argparse.Namespace) -> int:
                 run_critic=args.critic,
                 output_mode=args.output_mode,
                 part_frame=args.part_frame,
+                flex=args.flex,
             )
         )
 
@@ -108,6 +110,13 @@ def _cmd_inspect(args: argparse.Namespace) -> int:
     return 0
 
 
+def _flex_arg(raw: str) -> float:
+    try:
+        return validate_flex(raw)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from exc
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="rigfit",
@@ -150,6 +159,18 @@ def build_parser() -> argparse.ArgumentParser:
             "Vertex frame for separated part GLBs when --output-mode is 'parts' or 'both': "
             "'local' centers each part at its own origin and stores SE(3) placement in assembly.json (default), "
             "'world' bakes final world pose into vertices and writes identity transforms."
+        ),
+    )
+    p_asm.add_argument(
+        "--flex",
+        type=_flex_arg,
+        default=DEFAULT_FLEX,
+        metavar="X",
+        help=(
+            "How far Stage 5 may reshape soft parts to resolve intersections, as a multiple of the "
+            f"default budget ({FLEX_MIN:g}-{FLEX_MAX:g}, default {DEFAULT_FLEX:g}). Raise it (e.g. 2) "
+            "when an inner layer still pokes through an outer one; lower it to keep shapes closer "
+            "to the input. Rigid parts are never reshaped."
         ),
     )
     p_asm.add_argument(

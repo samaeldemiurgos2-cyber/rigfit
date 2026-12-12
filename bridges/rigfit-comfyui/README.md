@@ -26,7 +26,7 @@ Set `GEMINI_API_KEY` in your environment for Stage 2 semantic grounding, then re
 ### `RigFit: Concept-Guided 3D Assembly` (`RigFitAssemble`)
 Places and contact-fits unplaced 3D part meshes onto a base mesh guided by 1–4 orthographic concept turnaround `IMAGE` inputs.
 - **Required inputs:** `front_image` (`IMAGE`), `base_mesh_path` (`STRING`), `parts_dir_or_paths` (`STRING`, folder or newline-separated paths)
-- **Optional inputs:** `left_image`, `back_image`, `right_image` (`IMAGE`), `output_dir` (`STRING`), `output_mode` (`assembled`/`parts`/`both`), `part_frame` (`local`/`world`), `skip_deform` (`BOOLEAN`), `device` (`cuda`/`cpu`)
+- **Optional inputs:** `left_image`, `back_image`, `right_image` (`IMAGE`), `output_dir` (`STRING`), `output_mode` (`assembled`/`parts`/`both`), `part_frame` (`local`/`world`), `skip_deform` (`BOOLEAN`), `device` (`cuda`/`cpu`), `flex` (`FLOAT`, `0.25`–`4`, default `1.0`: raise it if an inner layer still pokes through an outer one)
 - **Outputs:** `glb_path` (`STRING` — assembled `.glb`, or `assembly.json` when `output_mode="parts"`), `preview_image` (`IMAGE`), `metrics_json` (`STRING`)
 
 ### `RigFit: Scan Generated Parts Folder` (`RigFitScanMeshFolder`)
