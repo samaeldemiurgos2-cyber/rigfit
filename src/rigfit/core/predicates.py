@@ -1,15 +1,10 @@
 """Closed-set intersections on binary64 coordinates, with exact dyadic fallback."""
 
-import os
-
 import numpy as np
 from scipy.spatial import cKDTree
 
 from .topology import edges
 from .types import Mesh
-
-_IPCTK_THREADS = min(4, max(1, os.cpu_count() or 1))
-_ipctk_configured = False
 
 __all__ = [
     "coplanar_intersection",
@@ -148,15 +143,15 @@ def _box_pairs(segments, triangles):
 
     ec, er = boxes(el, eh)
     fc, fr = boxes(fl, fh)
-    exponents = np.frexp(fr)[1]
-    for level in np.unique(exponents):
-        face = np.flatnonzero(exponents == level)
+    buckets = np.frexp(fr)[1] >> 1
+    for level in np.unique(buckets):
+        face = np.flatnonzero(buckets == level)
         tree = cKDTree(fc[face])
         extra = fr[face].max()
-        for start in range(0, len(el), 256):
-            batch = slice(start, start + 256)
+        for start in range(0, len(el), 8192):
+            batch = slice(start, start + 8192)
             matches = tree.query_ball_point(
-                ec[batch], np.nextafter(er[batch] + extra, np.inf), p=np.inf
+                ec[batch], np.nextafter(er[batch] + extra, np.inf), p=np.inf, workers=-1
             )
             lengths = np.fromiter(map(len, matches), int)
             if lengths.sum():
@@ -168,26 +163,7 @@ def _box_pairs(segments, triangles):
 
 
 def _candidates(v, e, w, f):
-    global _ipctk_configured
-    try:
-        import ipctk
-    except ImportError:
-        yield from _box_pairs(v[e], w[f])
-    else:
-        if not _ipctk_configured:
-            ipctk.set_num_threads(_IPCTK_THREADS)
-            _ipctk_configured = True
-        tree = ipctk.LBVH()
-        tree.build(np.vstack((v, w)), e, f + len(v))
-        pairs = tree.detect_edge_face_candidates()
-        if not pairs:
-            return
-        ei = np.fromiter((c.edge_id for c in pairs), dtype=np.int64, count=len(pairs))
-        fi = np.fromiter((c.face_id for c in pairs), dtype=np.int64, count=len(pairs))
-        order = np.lexsort((fi, ei))
-        ei, fi = ei[order], fi[order]
-        for i in range(0, len(ei), 8192):
-            yield ei[i : i + 8192], fi[i : i + 8192]
+    yield from _box_pairs(v[e], w[f])
 
 
 def crossing_pairs(a: Mesh, source_edges, b: Mesh):

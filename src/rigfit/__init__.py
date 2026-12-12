@@ -20,7 +20,6 @@ __version__ = "0.2.0"
 
 if TYPE_CHECKING:
     from .pipeline.common import NvDiffRenderer as NvDiffRenderer
-    from .pipeline.dino import TorchDinoExtractor as TorchDinoExtractor
     from .pipeline.export import PartExportInfo as PartExportInfo
     from .pipeline.export import export_assembled_glb as export_assembled_glb
     from .pipeline.export import export_separated_parts as export_separated_parts
@@ -42,10 +41,6 @@ def __getattr__(name: str):
         from .pipeline import export as _export
 
         return getattr(_export, name)
-    if name == "TorchDinoExtractor":
-        from .pipeline.dino import TorchDinoExtractor
-
-        return TorchDinoExtractor
     if name == "NvDiffRenderer":
         from .pipeline.common import NvDiffRenderer
 
@@ -65,7 +60,6 @@ __all__ = [
     "SkinWeights",
     "StaticMeshCodec",
     "Texture",
-    "TorchDinoExtractor",
     "Track",
     "__version__",
     "assemble_scene",

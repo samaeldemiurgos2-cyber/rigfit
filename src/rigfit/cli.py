@@ -15,10 +15,8 @@ from rigfit.pipeline.flex import DEFAULT_FLEX, FLEX_MAX, FLEX_MIN, validate_flex
 
 def _cmd_assemble(args: argparse.Namespace) -> int:
     from rigfit.pipeline.common import NvDiffRenderer
-    from rigfit.pipeline.dino import TorchDinoExtractor
     from rigfit.pipeline.pipeline import assemble_scene
 
-    ext = TorchDinoExtractor(device=args.device)
     ren = NvDiffRenderer(device=args.device)
     results = []
     for scene_dir in args.scene_dirs:
@@ -27,10 +25,8 @@ def _cmd_assemble(args: argparse.Namespace) -> int:
             assemble_scene(
                 scene_dir,
                 out_dir,
-                extractor=ext,
                 ren=ren,
                 device=args.device,
-                run_critic=args.critic,
                 output_mode=args.output_mode,
                 part_frame=args.part_frame,
                 flex=args.flex,

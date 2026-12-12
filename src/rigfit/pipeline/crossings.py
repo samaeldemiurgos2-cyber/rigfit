@@ -1,4 +1,4 @@
-"""Exact C++ ipctk inter-mesh crossing audit & inner-to-outer topological ordering."""
+"""Exact pure-SciPy inter-mesh crossing audit & inner-to-outer topological ordering."""
 
 from __future__ import annotations
 
@@ -57,7 +57,7 @@ def _crop_mesh_to_aabb(mesh: Mesh, lo: np.ndarray, hi: np.ndarray) -> tuple[Mesh
 
 
 def count_intermesh_crossings(mesh_a: Mesh, mesh_b: Mesh) -> tuple[int, np.ndarray, np.ndarray]:
-    """Exact C++ ipctk LBVH edge-triangle intersection count between two meshes."""
+    """Exact edge-triangle intersection count between two meshes."""
     if len(mesh_a.faces) == 0 or len(mesh_b.faces) == 0:
         return 0, np.empty(0, dtype=np.int64), np.empty(0, dtype=np.int64)
     lo = np.maximum(mesh_a.vertices.min(axis=0), mesh_b.vertices.min(axis=0)) - 1e-4
@@ -88,7 +88,7 @@ def count_intermesh_crossings(mesh_a: Mesh, mesh_b: Mesh) -> tuple[int, np.ndarr
 
 
 def audit_full_stack_crossings(base_mesh: Mesh, part_meshes: list[Mesh]) -> tuple[dict[str, int], int]:
-    """Audit exact C++ ipctk intersections across base<->part and every part_i<->part_j."""
+    """Audit exact intersections across base<->part and every part_i<->part_j."""
     res: dict[str, int] = {}
     tot = 0
     for m in part_meshes:
