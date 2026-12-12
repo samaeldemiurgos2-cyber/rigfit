@@ -105,6 +105,9 @@ rigfit inspect output_dir/my_scene/my_scene_assembled.glb
 # Separated fitted part GLBs + assembly.json placement manifest
 rigfit assemble my_scene --out output_dir --output-mode parts
 rigfit inspect output_dir/my_scene/assembly.json
+
+# Let soft parts deform more if an inner layer still pokes through an outer one (default 1)
+rigfit assemble my_scene --out output_dir --flex 2
 ```
 
 Or from Python:

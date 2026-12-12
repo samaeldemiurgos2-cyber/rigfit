@@ -130,7 +130,18 @@ def test_build_assemble_command_and_validation(tmp_path):
 
     cmd_default = runner.build_assemble_command(py, scene, out_root)
     assert "--critic" not in cmd_default
+    assert "--flex" not in cmd_default
     assert cmd_default[cmd_default.index("--device") + 1] == "cuda"
+
+    cmd_flex = runner.build_assemble_command(
+        py, scene, out_root, options=runner.AssembleOptions(flex=2.0)
+    )
+    assert cmd_flex[cmd_flex.index("--flex") + 1] == "2"
+
+    with pytest.raises(ValueError, match="flex"):
+        runner.build_assemble_command(
+            py, scene, out_root, options=runner.AssembleOptions(flex=10.0)
+        )
 
     cmd_parts = runner.build_assemble_command(
         py,

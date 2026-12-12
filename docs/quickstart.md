@@ -71,6 +71,9 @@ rigfit assemble my_character --out rigfit_out --output-mode both --part-frame lo
 # Optional: run Stage 6 VLM visual critic after assembly
 rigfit assemble my_character --out rigfit_out --critic
 
+# Optional: let Stage 5 reshape soft parts further (default 1.0; see below)
+rigfit assemble my_character --out rigfit_out --flex 2
+
 # Inspect any GLB/OBJ mesh or a RigFit assembly.json manifest
 rigfit inspect rigfit_out/my_character/my_character_assembled.glb
 rigfit inspect rigfit_out/my_character/assembly.json
@@ -94,6 +97,16 @@ Each scene writes to `<out>/<scene_name>/`:
 - **`local` (default):** Each `parts/<name>.glb` is centered at `(0, 0, 0)` in its local rigid frame; `assembly.json` stores the exact proper `SE(3)` transform (`scale = [1, 1, 1]`, `det(R) = +1`) to place it onto `base.glb`.
 - **`world`:** Each `parts/<name>.glb` stores final base-aligned world vertices directly; `assembly.json` records identity placement transforms alongside `world_pivot` and `world_orientation_quat_xyzw`.
 
+#### Deformation Budget (`--flex`)
+
+Stage 5 reshapes soft parts (robes, cloaks, scarves) only as far as needed to resolve intersections, within a budget: by default each vertex may move up to 3.8% of the base model's bounding-box diagonal (less on stiff shells). `--flex` scales that budget, the cage drift limit, and inversely the pull back to the input shape. Rigid parts are never reshaped.
+
+- **`1.0` (default):** The balance between fit and shape fidelity used for the published benchmarks.
+- **Above 1 (e.g. `2`):** Use when an inner layer still pokes through an outer one, such as a robe collar showing through a scarf. Start with `1.5`–`2`: much higher values let shells crease visibly.
+- **Below 1 (down to `0.25`):** Keeps authored shapes closer to the input, at the cost of more remaining intersections.
+
+Accepted range: `0.25`–`4`. The value used is recorded as `flex` in `report.json`.
+
 ## 5. Run from Python
 
 ```python
@@ -104,6 +117,7 @@ report = assemble_scene(
     out_dir="rigfit_out/my_character",
     output_mode="both",   # "assembled" | "parts" | "both"
     part_frame="local",   # "local" | "world"
+    flex=1.0,             # Stage 5 deformation budget, 0.25-4
     run_critic=False,
     device="cuda",
 )

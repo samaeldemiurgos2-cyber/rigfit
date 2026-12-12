@@ -320,6 +320,7 @@ class RIGFIT_OT_assemble(bpy.types.Operator):
                     critic=props.run_critic,
                     output_mode=props.output_mode,
                     part_frame=props.part_frame,
+                    flex=props.flex,
                 )
                 scene_name = runner.sanitize_name(base_objects[0].name, fallback="scene")
                 summary = runner.run_assemble(

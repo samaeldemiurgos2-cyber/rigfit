@@ -22,6 +22,10 @@ CARDINAL_VIEWS: tuple[str, ...] = ("front", "left", "back", "right")
 VALID_AXES: tuple[str, ...] = ("+X", "-X", "+Y", "-Y", "+Z", "-Z")
 VALID_OUTPUT_MODES: tuple[str, ...] = ("assembled", "parts", "both")
 VALID_PART_FRAMES: tuple[str, ...] = ("local", "world")
+# Mirrors rigfit.pipeline.flex; the add-on never imports rigfit (license isolation).
+DEFAULT_FLEX = 1.0
+FLEX_MIN = 0.25
+FLEX_MAX = 4.0
 
 _ENV_PROBE_SCRIPT = (
     "import importlib.util, json, platform\n"
@@ -51,6 +55,7 @@ class AssembleOptions:
     forward_axis: str = "+Z"
     output_mode: str = "assembled"
     part_frame: str = "local"
+    flex: float = DEFAULT_FLEX
 
 
 @dataclass(frozen=True)
@@ -387,6 +392,9 @@ def build_assemble_command(
         raise ValueError(
             f"Invalid part_frame {opts.part_frame!r}; expected one of {VALID_PART_FRAMES}"
         )
+    flex = float(opts.flex)
+    if not FLEX_MIN <= flex <= FLEX_MAX:
+        raise ValueError(f"flex must be from {FLEX_MIN:g} to {FLEX_MAX:g}, got {opts.flex!r}")
 
     cmd = [
         str(Path(python_exe)),
@@ -403,6 +411,8 @@ def build_assemble_command(
         cmd.extend(["--output-mode", opts.output_mode])
     if opts.part_frame != "local":
         cmd.extend(["--part-frame", opts.part_frame])
+    if flex != DEFAULT_FLEX:
+        cmd.extend(["--flex", f"{flex:g}"])
     if opts.critic:
         cmd.append("--critic")
     return cmd

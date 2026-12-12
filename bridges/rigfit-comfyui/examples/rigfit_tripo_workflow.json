@@ -236,8 +236,11 @@
         "",
         "",
         "./output/rigfit_assembled",
+        "assembled",
+        "local",
         false,
-        "cuda"
+        "cuda",
+        1.0
       ]
     },
     {

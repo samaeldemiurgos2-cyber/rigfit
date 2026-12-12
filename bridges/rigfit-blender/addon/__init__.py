@@ -106,6 +106,18 @@ if bpy is not None:
             ),
             default="local",
         )
+        flex: bpy.props.FloatProperty(
+            name="Flex",
+            description=(
+                "How far RigFit may reshape soft parts to resolve intersections "
+                "(1 = default; raise to about 2 if an inner layer still pokes through an outer one)"
+            ),
+            default=1.0,
+            min=0.25,
+            max=4.0,
+            step=25,
+            precision=2,
+        )
         run_critic: bpy.props.BoolProperty(
             name="Run VLM Critic",
             description="Run optional Stage 6 visual critic after assembly",
