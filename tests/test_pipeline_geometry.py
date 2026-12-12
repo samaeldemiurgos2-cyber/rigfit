@@ -1098,6 +1098,21 @@ def test_explicit_mirror_metadata_does_not_misclassify_literal_suffix_part() -> 
     assert over2["coat"] == {"wing"}
 
 
+def test_overhang_lift_weight_fades_only_smearing_lifts() -> None:
+    """--flex > 1 guard: layer lifts that drag a layer sideways, or down under an overhang, fade out."""
+    _require_gpu_deps()
+
+    from rigfit.pipeline.deform import _overhang_lift_weight
+
+    x, y, z = np.eye(3)
+    n_base = np.array([x, x, -y, -y, y])
+    n_layer = np.array([x, z, y, -y, -y])
+    w = _overhang_lift_weight(n_base, n_layer, up=y)
+    # Kept: aligned lift. Faded: tangential lift; lift under an overhang (hair above a scarf) that drags the layer
+    # down. Kept: aligned lift under an overhang; inner face of a thick shell (normal opposing the body's).
+    np.testing.assert_allclose(w, [1.0, 0.0, 0.0, 1.0, 1.0])
+
+
 
 
 

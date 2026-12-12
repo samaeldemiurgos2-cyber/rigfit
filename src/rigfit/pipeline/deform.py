@@ -85,6 +85,24 @@ def _aabb_overlap(m1: Mesh, m2: Mesh, pad: float = 0.005) -> bool:
     return bool(np.all(hi1 + pad >= lo2) and np.all(hi2 + pad >= lo1))
 
 
+def _overhang_lift_weight(
+    n_base: np.ndarray, n_layer: np.ndarray, up: np.ndarray, lo: float = 0.2, hi: float = 0.6,
+    down_lo: float = 0.5, down_hi: float = 0.7,
+) -> np.ndarray:
+    """Weight in [0, 1] for lifting an outer layer along the base normal.
+
+    A lift across the layer's surface (normals near perpendicular) drags the layer sideways and smears it, so it
+    fades out. So does a lift under an overhang, e.g. hair above a scarf: the nearest base surface faces down and
+    a lift "away" from it drags the layer downwards. Lifts along the layer normal are kept elsewhere, including on
+    the inner faces of thick shells, whose normals oppose the body's.
+    """
+    cos = (n_base * n_layer).sum(axis=-1)
+    aligned = np.clip((cos - lo) / (hi - lo), 0.0, 1.0)
+    across = 1.0 - np.clip((np.abs(cos) - lo) / (hi - lo), 0.0, 1.0)
+    overhang = np.clip((-(n_base @ up) - down_lo) / (down_hi - down_lo), 0.0, 1.0)
+    return 1.0 - np.maximum(across, overhang * (1.0 - aligned))
+
+
 def _build_laplacian_avg(n_v: int, faces: np.ndarray) -> sparse.csr_matrix:
     e = np.concatenate([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]], axis=0)
     rows = np.concatenate([e[:, 0], e[:, 1], np.arange(n_v)])
@@ -656,6 +674,9 @@ def deform_contact_stage5(
     stage4_by_name: dict[str, Mesh] = {m.name: m for m in meshes_in}
     rest_verts_by_name: dict[str, np.ndarray] = {m.name: m.vertices.copy() for m in meshes_in}
     max_cum_disp = flex * 0.038 * b_scale
+    # Above the default budget Stage 5B also fades out the larger layer lifts that would smear a layer, i.e. drag it
+    # sideways or down under an overhang. The default output is unchanged.
+    guard_lifts = flex > DEFAULT_FLEX
     if flex != DEFAULT_FLEX:
         print(
             f"  [Stage 5] Deformation budget flex={flex:g}: soft parts may move up to "
@@ -1408,6 +1429,10 @@ def deform_contact_stage5(
                         if bool(rad_hit.any().item()):
                             hi_idx = idx_norm[rad_hit].cpu().numpy()
                             push[hi_idx] = (rad_need[rad_hit, None] * nrm_base_m[idx_norm[rad_hit]]).cpu().numpy()
+                            if guard_lifts:
+                                n_base_hi = nrm_base_m[idx_norm[rad_hit]].cpu().numpy()
+                                n_m_hi = vertex_normals(m.vertices.astype(np.float64), m.faces.astype(np.int32))[hi_idx]
+                                push[hi_idx] *= _overhang_lift_weight(n_base_hi, n_m_hi, up_u_np_init)[:, None]
                             hit[hi_idx] = True
                     # Interlocking front/back reversal: tuck `pname` cleanly BEHIND visibly-front `bname`!
                     idx_rev = idx_nm[in_vis_m]
@@ -1579,6 +1604,10 @@ def deform_contact_stage5(
                         mask = np.zeros(len(mb.vertices), dtype=bool)
                         push[vb_hit] = step_push[:, None] * w_dir_np
                         mask[vb_hit] = np.abs(step_push) > 1e-6
+                        if is_ordered and guard_lifts:
+                            n_mb = vertex_normals(mb.vertices.astype(np.float64), mb.faces.astype(np.int32))[vb_hit]
+                            w_lift = np.where(in_vis_b, 1.0, _overhang_lift_weight(w_dir_np, n_mb, up_u_np_init))
+                            push[vb_hit] *= w_lift[:, None]
                         if mask.any():
                             mb = _smooth_push_welded(
                                 mb, push, mask, max_step_m=0.010 * b_scale, smooth_radius_m=0.016 * b_scale,
