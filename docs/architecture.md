@@ -43,7 +43,7 @@ Jointly refines all part transforms via differentiable silhouette, depth, and la
 - Strict similarity (`Sim(3)`) on rigid and bilaterally mirrored parts (shared reflected transforms).
 - Bounded anisotropic scaling on hollow draped shells.
 - Deterministic Quality Gate checking tube-limb alignment and silhouette IoU, with automatic exclusion re-seeding and best-iterate rollback.
-- **Choice between candidates (`features.py`):** Outlines tell where a part is and how large, not which way round: a part turned half round covers the same pixels. So each fitted candidate is tried all four ways round where it stands: as fitted, and turned half round about each of the part's own axes through the middle of its box. Each is rendered in full detail over the base and compared with the concept views where they show the part, by the mean cosine between DINOv2 patch features of rendering and view. The one taken has the highest product of that and of the overlap of its outline with the part's pixels.
+- **Choice between candidates (`features.py`):** Outlines tell where a part is and how large, not which way round: a part turned half round covers the same pixels. So each fitted candidate is tried all four ways round where it stands: as fitted, and turned half round about each of the part's own axes through the middle of its box. Each is rendered in full detail over the base and compared with the concept views where they show the part, by the cosine between DINOv2 patch features, where every patch of the view counts with the most similar of the rendered patches at and around its place. The one taken has the highest product of that and of the overlap of its outline with the part's pixels.
 
 ### Stage 4b — Reshape to the Concept Views (`reshape.py`)
 Moves, turns, grows and bends the posed parts until the scene, rendered through the calibrated cameras, shows what the concept views' label maps show. All parts are solved at once by gradient descent on antialiased label renders:
@@ -51,8 +51,11 @@ Moves, turns, grows and bends the posed parts until the scene, rendered through 
 - **Parts named with `--rigid`:** Keep their shape: they are only moved, turned and sized as a whole, and may be mounted into the base.
 - **Price of strain (`--flex`):** Stretching, shearing and bending cost in proportion to the squared strain; `--flex` divides the price.
 
+### Stage 4c — The Other Way Round (`reshape.py`)
+Some parts look nearly the same two ways round until everything else is in place. So every part is put the next best way round that the pose solve found, the scene is reshaped once more, and the way stays whose finished scene looks more like the concept views where they show the part (the same comparison of DINOv2 patch features). Outlines do not count here: reshaping bends either way to the same one.
+
 ### Stage 5 — Rigid-Preserving Contact Fitting & Export (`deform.py`, `export.py`, `vol_cage.py`, `warp_bvh.py`, `crossings.py`)
-The contact fitting runs only with `--contact`, between Stage 4b and Stage 5b. It resolves mesh-to-mesh intersections without crushing hard-surface geometry:
+The contact fitting runs only with `--contact`, between Stage 4c and Stage 5b. It resolves mesh-to-mesh intersections without crushing hard-surface geometry:
 - **Parts named with `--rigid`:** Preserves exact rigid shape via symmetric `Sim(3)` micro-clearance against Warp GPU BVH signed distances.
 - **All other parts:** Adapts only colliding regions via a rest-anchored volumetric B-spline cage (`vol_cage.py`) followed by localized C++ `ipctk` exact edge/triangle crossing polish (`crossings.py`).
 - **Deformation budget (`flex.py`, `--flex`, default 1.0, range 0.25–4):** Scales the shells' per-vertex displacement cap (3.8% of the base bounding-box diagonal at 1.0, down to 1.6% on stiff shells) and cage drift limit, and divides the rest-anchor weight by the same factor. Rigid parts are unaffected.

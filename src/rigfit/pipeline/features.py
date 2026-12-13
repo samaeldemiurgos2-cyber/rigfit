@@ -23,12 +23,18 @@ def _model(device: str):
     return model, torch.tensor(cfg["mean"], device=device).view(1, 3, 1, 1), torch.tensor(cfg["std"], device=device).view(1, 3, 1, 1), cfg["input_size"][-1]
 
 
+def paper(pictures: torch.Tensor) -> torch.Tensor:
+    """(V, 1, 1, 3) the colour each of the pictures (V, H, W, 3) is drawn on: the median of its rim."""
+    return torch.cat([pictures[:, 0], pictures[:, -1], pictures[:, :, 0], pictures[:, :, -1]], 1).median(1).values[:, None, None]
+
+
 @torch.no_grad()
 def resemblance(pictures: torch.Tensor, masks: torch.Tensor, shown: torch.Tensor) -> torch.Tensor:
     """(K,) how much each of K renderings of the scene (K, V, H, W, 3) looks like the pictures (V, H, W, 3) where those show a part: masks (V, H, W).
 
-    Out of every picture, and out of every rendering through its camera, the square ROOM times as wide as the part's pixels is cut. The answer is the
-    cosine between their patch features, averaged over all patches of all pictures by how much of each patch the part covers; zero if no picture shows it.
+    Out of every picture, and out of every rendering through its camera, the square ROOM times as wide as the part's pixels is cut. A patch of the picture
+    is as alike as the most similar of the nine rendered patches at and around its place, by the cosine between their features: a part that sits a little
+    off still shows the same. The answer is the mean over all patches of all pictures, by how much of each patch the part covers; zero if no picture shows it.
     """
     model, mean, std, size = _model(str(pictures.device))
     total, weight = pictures.new_zeros(shown.shape[0]), pictures.new_zeros(())
@@ -45,6 +51,8 @@ def resemblance(pictures: torch.Tensor, masks: torch.Tensor, shown: torch.Tensor
         patches = F.normalize(patches.float(), dim=-1)
         side = int(patches.shape[1] ** 0.5)
         covered = F.adaptive_avg_pool2d(F.grid_sample(mask[None, None].float(), square, align_corners=False), side).flatten()
-        total += ((patches[1:] * patches[:1]).sum(-1) * covered).sum(1)
+        around = F.pad(patches[1:].unflatten(1, (side, side)), (0, 0, 1, 1, 1, 1))
+        alike = torch.stack([(around[:, i : i + side, j : j + side].flatten(1, 2) * patches[:1]).sum(-1) for i in range(3) for j in range(3)]).amax(0)
+        total += (alike * covered).sum(1)
         weight += covered.sum()
     return total / weight.clamp(min=1e-6)

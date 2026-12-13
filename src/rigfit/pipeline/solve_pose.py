@@ -11,7 +11,7 @@ import torch.nn.functional as F
 from rigfit.core.types import Mesh
 from rigfit.pipeline import common as C
 from rigfit.pipeline.calibrate import CalibratedConceptView
-from rigfit.pipeline.features import resemblance
+from rigfit.pipeline.features import paper, resemblance
 from rigfit.pipeline.grounding import SceneGrounding
 from rigfit.pipeline.warp_bvh import WarpMeshBVH, warp_sdf
 
@@ -75,7 +75,8 @@ def _mirror_batch(verts: torch.Tensor, faces: torch.Tensor, vcol: torch.Tensor, 
     n_m = norms - 2.0 * (norms * side_t[None, None]).sum(-1, keepdim=True) * side_t[None, None]
     return torch.cat([verts, v_m], 1), torch.cat([faces, faces[:, [0, 2, 1]] + verts.shape[1]], 0), torch.cat([vcol, vcol], 0), torch.cat([norms, n_m], 1)
 def _solve_single_part(pid: str, pgpu: C.GpuMesh, views: dict[str, CalibratedConceptView], masks: dict[str, np.ndarray], hull_masks: dict[str, np.ndarray], occ_masks: dict[str, np.ndarray],
-                       base_bvh: WarpMeshBVH, b_min: np.ndarray, b_max: np.ndarray, B: np.ndarray, mid_side: float, mirror: bool, soft: bool, ren: C.NvDiffRenderer, device: str) -> PartPose:
+                       base_bvh: WarpMeshBVH, b_min: np.ndarray, b_max: np.ndarray, B: np.ndarray, mid_side: float, mirror: bool, soft: bool, ren: C.NvDiffRenderer, device: str) -> tuple[PartPose, PartPose]:
+    """The pose that fits the views best, and the next best that is another way round."""
     vnames = [vn for vn in C.CARDINAL_VIEWS if vn in views]
     vis_v = torch.tensor([1.0 if (vn in masks and int(masks[vn].sum()) >= 20) else 0.0 for vn in vnames], device=device)
     vw = (vis_v if float(vis_v.sum()) > 0 else torch.ones(len(vnames), device=device)).view(1, len(vnames), 1, 1)
@@ -107,6 +108,7 @@ def _solve_single_part(pid: str, pgpu: C.GpuMesh, views: dict[str, CalibratedCon
     use_sym = (not mirror) and (svals[0] < 0.015) and (svals[1] > 1.35 * svals[0]) and (abs(float(np.dot(hull_c, B[:, 0])) - mid_side) < 0.14 * base_ext)
     R_bank = _rotation_bank_48(B, sax)
     s_init, t_init = _fit_st(R_bank)
+    torch.cuda.empty_cache()  # the sweep needs gigabytes for a moment, outside torch: not on top of what the last part left in torch's cache
     m128, o128, rgb128, bd128, sd128, gx128, gy128 = _prep(128)
     sub = torch.linspace(0, len(vp) - 1, min(len(vp), 192), device=device).long()
     with torch.no_grad():
@@ -170,11 +172,10 @@ def _solve_single_part(pid: str, pgpu: C.GpuMesh, views: dict[str, CalibratedCon
         ls, an = best_st[1].repeat_interleave(4, 0), best_st[2].repeat_interleave(4, 0)
         sc = torch.exp(ls.clamp(-4.0, 4.0)[:, None] + an.clamp(-0.14, 0.14))
         Rm, tr = _ways_round(C.rodrigues_t(best_st[0], max_rad=0.65) @ R_base, sc[::4], best_st[3], 0.5 * (pgpu.verts_full.min(0).values + pgpu.verts_full.max(0).values))
-        fit = 1.0 - _eval(torch.zeros_like(tr), ls, an, tr, Rm)[0]  # the overlap of outlines
+        fit = torch.cat([1.0 - _eval(torch.zeros_like(some[2]), *some)[0] for some in zip(*(x.split(K) for x in (ls, an, tr, Rm)))])  # the overlap of outlines; K at a time, as in the solve
         pictures = torch.stack([views[vn].rgb_t for vn in vnames])
-        paper = torch.cat([pictures[:, 0], pictures[:, -1], pictures[:, :, 0], pictures[:, :, -1]], 1).median(1).values  # what each picture is drawn on
         base_there, base_depth = torch.stack([torch.tensor(views[vn].base_alpha, device=device) for vn in vnames]), torch.stack([views[vn].base_depth for vn in vnames])
-        ground = torch.where(base_there[..., None], torch.stack([torch.tensor(views[vn].base_rgb, device=device) for vn in vnames]).float() / 255.0, paper[:, None, None])
+        ground = torch.where(base_there[..., None], torch.stack([torch.tensor(views[vn].base_rgb, device=device) for vn in vnames]).float() / 255.0, paper(pictures))
         scenes = []
         for k in range(len(Rm)):
             geo = (((pgpu.verts_full * sc[k]) @ Rm[k].T + tr[k])[None], pgpu.faces_full, pgpu.vcol_full, F.normalize((pgpu.norms_full / sc[k]) @ Rm[k].T, dim=-1)[None])
@@ -183,11 +184,14 @@ def _solve_single_part(pid: str, pgpu: C.GpuMesh, views: dict[str, CalibratedCon
         seen = vis_v > 0
         looks = fit * resemblance(pictures[seen], torch.stack([torch.tensor(masks[vn], device=device) for vn in vnames])[seen], torch.stack(scenes)[:, seen])
         win = int(torch.argmax(looks))  # where no picture shows the part, the candidate the sweep ranked first
-    R_w = Rm[win].cpu().numpy().astype(np.float32)
-    return PartPose(pid, R_w, sc[win].cpu().numpy().astype(np.float32), tr[win].cpu().numpy().astype(np.float32), mirror, False, float(looks[win]))
+        same_way = (Rm * Rm[win]).sum((1, 2)) > 1.0 + 2.0 * np.cos(np.pi / 4.0)  # turned against it by less than halfway to a quarter turn
+        other = int(torch.argmax(looks.masked_fill(same_way, -1.0)))
+    best, next_best = (PartPose(pid, *(x[k].cpu().numpy().astype(np.float32) for x in (Rm, sc, tr)), mirror, False, float(looks[k])) for k in (win, other))
+    return best, next_best
 def solve_stages3_4(base_mesh: Mesh, part_meshes: dict[str, Mesh], part_gpus: dict[str, C.GpuMesh], views: dict[str, CalibratedConceptView],
-                    grounding: SceneGrounding, up: np.ndarray, fwd: np.ndarray, ren: C.NvDiffRenderer, rigid: Collection[str] = (), device: str = "cuda") -> tuple[dict[str, PartPose], dict[str, Mesh]]:
-    """The parts posed to the views. A part named in ``rigid`` keeps its proportions; any other may be sized along each of its axes on its own."""
+                    grounding: SceneGrounding, up: np.ndarray, fwd: np.ndarray, ren: C.NvDiffRenderer, rigid: Collection[str] = (), device: str = "cuda") -> tuple[dict[str, PartPose], dict[str, Mesh], dict[str, tuple[PartPose, dict[str, Mesh]]]]:
+    """The parts posed to the views: their poses, their meshes, and for every part the same for its next best way round.
+    A part named in ``rigid`` keeps its proportions; any other may be sized along each of its axes on its own."""
     up_u, fwd_u = C.unit(up).astype(np.float32), C.unit(fwd).astype(np.float32)
     side_u = C.unit(np.cross(up_u, fwd_u)).astype(np.float32)
     B, bv = np.stack([side_u, up_u, fwd_u], axis=1).astype(np.float32), base_mesh.vertices.astype(np.float32)
@@ -199,7 +203,7 @@ def solve_stages3_4(base_mesh: Mesh, part_meshes: dict[str, Mesh], part_gpus: di
             for q in list(over_map[p]):
                 over_map[p] |= over_map[q]
     vnames = [vn for vn in C.CARDINAL_VIEWS if vn in views]
-    poses, work_m, work_g = {}, {}, {}
+    poses, others, work_m, work_g = {}, {}, {}, {}
     for p_idx, pid in enumerate(grounding.part_order, 1):
         pg = grounding.parts[pid]
         mirror, mu, gu, did_split = pg.instance_count >= 2, part_meshes[pid], part_gpus[pid], False
@@ -217,11 +221,10 @@ def solve_stages3_4(base_mesh: Mesh, part_meshes: dict[str, Mesh], part_gpus: di
                     y0, x0, y1, x1 = inst["box_2d"]
                     bm[max(0, int(y0 * H / 1000)):min(H, int(y1 * H / 1000)), max(0, int(x0 * W / 1000)):min(W, int(x1 * W / 1000))] = True
             hull_m[vn] = excl[vn] | (occ[vn] & (pg.union_masks.get(vn, excl[vn]) | bm)) if over_map[pid] else excl[vn]
-        poses[pid] = replace(_solve_single_part(pid, gu, views, excl, hull_m, occ, base_bvh, b_min, b_max, B, mid_side, mirror, pid not in rigid, ren, device), split_bilateral=did_split)
+        poses[pid], others[pid] = (replace(p, split_bilateral=did_split) for p in _solve_single_part(pid, gu, views, excl, hull_m, occ, base_bvh, b_min, b_max, B, mid_side, mirror, pid not in rigid, ren, device))
 
-    posed_meshes: dict[str, Mesh] = {}
-    for pid in grounding.part_order:
-        posed_meshes[pid] = (mp := C.transform_mesh_aniso(work_m[pid], poses[pid].rotation, poses[pid].scale, work_g[pid].mid, poses[pid].translation))
-        if poses[pid].mirror_pair:
-            posed_meshes[twin_name(pid)] = replace(C.mirror_mesh_plane(mp, side_u, mid_side), name=twin_name(pid))
-    return poses, posed_meshes
+    def placed(pid: str, pose: PartPose) -> dict[str, Mesh]:
+        """A part in a pose, and its mirrored copy if it has one."""
+        mesh = C.transform_mesh_aniso(work_m[pid], pose.rotation, pose.scale, work_g[pid].mid, pose.translation)
+        return {pid: mesh, **({twin_name(pid): replace(C.mirror_mesh_plane(mesh, side_u, mid_side), name=twin_name(pid))} if pose.mirror_pair else {})}
+    return poses, {name: mesh for pid, pose in poses.items() for name, mesh in placed(pid, pose).items()}, {pid: (pose, placed(pid, pose)) for pid, pose in others.items()}

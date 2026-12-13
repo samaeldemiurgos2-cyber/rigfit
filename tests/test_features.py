@@ -33,14 +33,15 @@ def _picture(left=RED, right=BLUE, far=GREY) -> torch.Tensor:
     return picture
 
 
-def test_resemblance_compares_what_is_drawn_on_the_part_and_nothing_far_from_it() -> None:
+def test_resemblance_compares_what_is_drawn_on_the_part_and_nothing_far_from_it_wherever_exactly_it_sits() -> None:
     mask = torch.zeros(1, SIZE, SIZE, dtype=torch.bool)
     mask[0, 10:30, 34:58] = True
-    same, turned, elsewhere = _picture(), _picture(BLUE, RED), _picture(far=RED)
-    looks = features.resemblance(_picture()[None], mask, torch.stack([same, turned, elsewhere])[:, None])
+    same, turned, elsewhere, a_little_off = _picture(), _picture(BLUE, RED), _picture(far=RED), torch.roll(_picture(), 4, 1)
+    looks = features.resemblance(_picture()[None], mask, torch.stack([same, turned, elsewhere, a_little_off])[:, None])
     assert looks[0] == pytest.approx(1.0, abs=1e-5)  # the picture itself
-    assert looks[1] < 0.5  # the part turned round: what is drawn on it is elsewhere
+    assert looks[1] < 0.8  # the part turned round: what is drawn on it is elsewhere
     assert looks[2] == looks[0]  # what differs far from the part does not count
+    assert looks[3] > 0.99  # nor does a shift by less than the width of a patch
 
 
 def test_resemblance_is_zero_when_no_picture_shows_the_part() -> None:

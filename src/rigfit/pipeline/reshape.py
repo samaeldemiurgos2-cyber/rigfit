@@ -33,6 +33,7 @@ from scipy.interpolate import BSpline
 from rigfit.core.types import Mesh
 from rigfit.pipeline import common as C
 from rigfit.pipeline.calibrate import see_base
+from rigfit.pipeline.features import paper, resemblance
 from rigfit.pipeline.solve_pose import twin_name
 from rigfit.pipeline.warp_bvh import WarpMeshBVH, warp_sdf
 
@@ -484,6 +485,36 @@ def reshape_parts(base: Mesh, base_gpu: C.GpuMesh, posed: dict[str, Mesh], poses
         if poses[pid].mirror_pair:
             out[twin_name(pid)] = replace(C.mirror_mesh_plane(out[pid], side, middle), name=twin_name(pid))
     return out, report
+
+
+def settle_parts(base: Mesh, base_gpu: C.GpuMesh, posed: dict[str, Mesh], poses: dict, others: dict, views: dict, grounding, side: np.ndarray, ren: C.NvDiffRenderer,
+                 rigid: Collection[str] = (), device: str = "cuda", flex: float = 1.0) -> tuple[dict[str, Mesh], dict, dict]:
+    """Stages 4b and 4c: the posed parts reshaped to the pictures; then every part once more from its next best way round (others: the pose, and the meshes
+    in it), which stays if the finished scene then looks more like the pictures where they show the part. Bent to them, two ways round have the same
+    outline: what is drawn on the part is left to tell them apart, and here it is seen with everything else in place."""
+    def solved(posed, poses):
+        return reshape_parts(base, base_gpu, posed, poses, views, grounding, side, ren.ctx, rigid, device, flex)
+
+    names = [vn for vn in C.CARDINAL_VIEWS if vn in views and vn in grounding.label_maps]
+    pictures, shows = torch.stack([views[vn].rgb_t for vn in names]), torch.stack([torch.tensor(grounding.label_maps[vn], device=device) for vn in names])
+    colours = {name: torch.tensor(C.bake_vertex_colors(m), device=device) for name, m in (("base", base), *posed.items())}
+
+    def drawn(posed):
+        meshes = {"base": base, **posed}
+        verts, faces = ([torch.tensor(np.ascontiguousarray(x, dtype=kind), device=device) for x in xs]
+                        for xs, kind in (([m.vertices for m in meshes.values()], np.float32), ([m.faces for m in meshes.values()], np.int32)))
+        colour, there, _ = ren.render_joint_scene(verts, faces, [colours[name] for name in meshes], [views[vn].cam for vn in names], resolution=pictures.shape[1], antialias=False)
+        return torch.where(there > 0, colour, paper(pictures))
+
+    (done, report), looks = solved(posed, poses), {}
+    for k, pid in enumerate(grounding.part_order, 1):
+        pose, meshes = others[pid]
+        turned = {**posed, **meshes}, {**poses, pid: pose}
+        tried, again = solved(*turned)
+        looks[pid] = resemblance(pictures, shows == k, torch.stack([drawn(done), drawn(tried)])).tolist()
+        if looks[pid][1] > looks[pid][0]:
+            (posed, poses), done, report = turned, tried, again
+    return done, poses, {**report, "looks_as_chosen_and_other_way": looks}
 
 
 def stack_parts(base: Mesh, posed: dict[str, Mesh], views: dict, grounding, ctx, rigid: Collection[str] = (), device: str = "cuda") -> tuple[dict[str, Mesh], dict]:
