@@ -501,7 +501,6 @@ def aim_views(base_gpu: C.GpuMesh, views: dict, grounding, ren: C.NvDiffRenderer
     return {**views, **{vn: replace(views[vn], cam=cam, **seen) for vn, cam, seen in zip(names, cams, see_base(base_gpu, cams, ren))}}, report
 
 
-@torch.no_grad()
 def reshape_parts(base: Mesh, base_gpu: C.GpuMesh, posed: dict[str, Mesh], poses: dict, views: dict, grounding, side: np.ndarray, ctx, affine: Mapping[str, bool],
                   deform: Mapping[str, float], device: str = "cuda") -> tuple[dict[str, Mesh], dict]:
     """Stage 4b: the posed parts, moved and reshaped, as far as each one's affine and deform allow, to the pictures' label maps; mirrored copies stay mirror images."""
