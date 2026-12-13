@@ -6,7 +6,7 @@ Assemble unplaced 3D part meshes (from Tripo3D, Hunyuan3D, Meshy, or artist expo
 
 - **Python 3.11+**
 - **NVIDIA CUDA GPU** (8+ GB VRAM recommended) for Stages 1–5
-- **`GEMINI_API_KEY`** (optional, strongly recommended): Gemini finds the parts in the views, in one call per scene. Without it they are found by what they look like, on your GPU: free, and no picture leaves your machine, but 3 of 43 parts were not found at all ([comparison](#gemini-models))
+- **`GEMINI_API_KEY`** (optional, strongly recommended): Gemini finds the parts in the views, in one call per scene, for about 3 cents. A key of Vercel's AI Gateway (`AI_GATEWAY_API_KEY`) or of OpenRouter (`OPENROUTER_API_KEY`) does as well; if several are set, Google's own is used, then OpenRouter's. Without any they are found by what they look like, on your GPU: free, and no picture leaves your machine, but 3 of 42 parts were not found at all ([comparison](#gemini-models))
 - **`FAL_KEY`** (optional, recommended) for hosted SAM 3.1 masks, about one cent per part and view. Without it SAM 2.1 runs on your GPU. It is used together with Gemini only
 - A key that is set is used: if its service fails, the run stops and says why
 - **Internet on the first run**, to download the DINOv2 weights (about 350 MB) and, unless both keys are set, the SAM 2.1 weights (about 900 MB), cached by Hugging Face Hub afterwards
@@ -105,7 +105,7 @@ On the command line settings are grouped by what they do; in a YAML (or JSON) fi
 ```yaml
 warp: model              # what gives way where the views show other proportions: model, image, none
 contact: false
-gemini_model: null       # gemini-3.8-flash if GEMINI_API_KEY is set, else none; or a model's name; or none
+gemini_model: null       # gemini-3.8-flash if there is a key for Gemini, else none; or a model's name; or none
 output_mode: assembled   # assembled, parts, both
 part_frame: local        # local, world
 parts:
@@ -129,7 +129,7 @@ Any Gemini model that takes pictures can be named with `--gemini-model`. These w
 
 Box match: how well its boxes overlap the true extent of the parts (IoU, mean over the ten scenes all of them answered). The first three are close enough that their order may change from run to run; `gemini-3.8-flash` was the cheapest of the five.
 
-What the masks made from it are worth, compared with our best ones (IoU per part, mean over eleven scenes with 43 parts; the SAM 3.1 row was measured with `gemini-4-neon`):
+What the masks made from it are worth, compared with our best ones (IoU per part, mean over eleven scenes with 42 parts; the SAM 3.1 row was measured with `gemini-4-neon`):
 
 | | Match | Parts not found |
 |---|---|---|
@@ -137,7 +137,7 @@ What the masks made from it are worth, compared with our best ones (IoU per part
 | Gemini and SAM 2.1 | 0.84 | 0 |
 | `--gemini-model none` | 0.70 | 3 |
 
-Without Gemini four of the eleven scenes were about as good as with it. It fails where a part looks like what it covers, such as face armour on a horse.
+In the finished models the difference is larger: the parts cover 0.58 of the right pixels without Gemini, 0.75 with it and SAM 3.1. Without Gemini four of the eleven scenes were about as good as with it. It fails where a part looks like what it covers, such as face armour on a horse.
 
 ### Outputs
 

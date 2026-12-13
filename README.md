@@ -87,9 +87,9 @@ Neither key is required, but both make the result better. How well the pixels of
 
 | Gemini | SAM | Match | Parts not found |
 |---|---|---|---|
-| **yes** | **3.1 (`FAL_KEY`)** | **0.92** | 0 of 43 |
-| yes | 2.1 (local) | 0.84 | 0 of 43 |
-| no | 2.1 (local) | 0.70 | 3 of 43 |
+| **yes** | **3.1 (`FAL_KEY`)** | **0.92** | 0 of 42 |
+| yes | 2.1 (local) | 0.84 | 0 of 42 |
+| no | 2.1 (local) | 0.70 | 3 of 42 |
 
 `--gemini-model` chooses the model; [the quickstart ranks them](docs/quickstart.md#gemini-models).
 

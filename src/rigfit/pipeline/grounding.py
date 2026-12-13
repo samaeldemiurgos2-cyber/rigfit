@@ -38,8 +38,36 @@ def _detect_points_are_yx(raw: dict) -> bool:
                         xy, yx = xy + int(x0 - 25 <= a <= x1 + 25 and y0 - 25 <= b <= y1 + 25), yx + int(y0 - 25 <= a <= y1 + 25 and x0 - 25 <= b <= x1 + 25)
     return yx > xy
 GEMINI = "gemini-3.8-flash"  # nearly the best of those tried, and the cheapest: docs/quickstart.md
+# whose keys Gemini can be asked with, the first one set is used: Google's own, or those of services that pass the question on
+GOOGLE, RESOLD = "https://generativelanguage.googleapis.com/v1beta/models", {"OPENROUTER_API_KEY": "https://openrouter.ai/api/v1", "AI_GATEWAY_API_KEY": "https://ai-gateway.vercel.sh/v1"}
 def _gemini_key() -> str | None:
-    return os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
+    """The name of the environment variable that holds the key."""
+    return next((name for name in ("GEMINI_API_KEY", "GOOGLE_API_KEY", *RESOLD) if os.environ.get(name)), None)
+def _answer_schema(tags: list[str], vnames: list[str]) -> dict:
+    """The form of the answer that _ASK describes, as a JSON schema: left to themselves models drop a bracket now and then."""
+    def obj(of: dict) -> dict:
+        return {"type": "object", "properties": of, "required": list(of), "additionalProperties": False}
+    def many(of: dict) -> dict:
+        return {"type": "array", "items": of}
+    whole, text = {"type": "integer"}, {"type": "string"}
+    found = obj({"box_2d": many(whole), "pos_points": many(many(whole)), "neg_points": many(many(whole))})
+    part = obj({"sam_prompt": text, "instance_count": whole, "layer_over": many(text), "views": obj({vn: many(found) for vn in vnames})})
+    return obj({"parts": obj({tag: part for tag in tags})})
+def _ask_gemini(model: str, said: list[str | np.ndarray], schema: dict) -> dict:
+    """The JSON, of the form given, that the model answers to texts and pictures."""
+    if not (name := _gemini_key()):
+        raise RuntimeError(f"{model} was asked for, but none of GEMINI_API_KEY, {', '.join(RESOLD)} is set")
+    def png(picture: np.ndarray) -> str:
+        Image.fromarray(picture).save(buf := io.BytesIO(), format="PNG")
+        return base64.b64encode(buf.getvalue()).decode()
+    if name in RESOLD:
+        content = [{"type": "text", "text": s} if isinstance(s, str) else {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{png(s)}"}} for s in said]
+        answer = post_json(f"{RESOLD[name]}/chat/completions", {"Authorization": f"Bearer {os.environ[name]}"},
+                           {"model": f"google/{model}", "messages": [{"role": "user", "content": content}], "response_format": {"type": "json_schema", "json_schema": {"name": "parts", "strict": True, "schema": schema}}, "temperature": 0.0}, f"{model} ({name})")
+        return json.loads(answer["choices"][0]["message"]["content"])
+    answer = post_json(f"{GOOGLE}/{model}:generateContent", {"x-goog-api-key": os.environ[name]},
+                       {"contents": [{"parts": [{"text": s} if isinstance(s, str) else {"inline_data": {"mime_type": "image/png", "data": png(s)}} for s in said]}], "generationConfig": {"responseMimeType": "application/json", "responseJsonSchema": schema, "temperature": 0.0}}, f"{model} ({name})")
+    return json.loads("".join(p.get("text", "") for p in answer["candidates"][0]["content"]["parts"]))
 def _as_lists(raw: dict) -> dict:
     """The answer with a list of instances for every view: some models leave the list out around a single one, or say null for none."""
     for part in raw["parts"].values():
@@ -66,22 +94,14 @@ def _part_picture(part: C.GpuMesh, ren: C.NvDiffRenderer, size: int = 320) -> np
     return np.concatenate((shown.cpu().numpy() * 255.0).clip(0, 255).astype(np.uint8), 1)
 def _call_gemini(views: dict[str, CalibratedConceptView], concepts: dict[str, np.ndarray], parts: list[C.GpuMesh], ren: C.NvDiffRenderer, model: str) -> dict:
     """Where the pictures show each part, what it looks like there, and what it lies over: asked with pictures of the parts and of the bare base, not with their names."""
-    if not (api_key := _gemini_key()):
-        raise RuntimeError(f"{model} was asked for, but GEMINI_API_KEY is not set")
-    def png(picture: np.ndarray) -> dict:
-        Image.fromarray(picture).save(buf := io.BytesIO(), format="PNG")
-        return {"inline_data": {"mime_type": "image/png", "data": base64.b64encode(buf.getvalue()).decode()}}
     vnames, said = [v for v in C.CARDINAL_VIEWS if v in views], []
     for vn in vnames:
-        said += [{"text": f"The complete subject, {vn}:"}, png(square(concepts[vn]))]
+        said += [f"The complete subject, {vn}:", square(concepts[vn])]
     for vn in vnames:
-        said += [{"text": f"Its bare base, {vn}; what the base already has is not a part:"}, png(views[vn].base_rgb)]
+        said += [f"Its bare base, {vn}; what the base already has is not a part:", views[vn].base_rgb]
     for i, part in enumerate(parts, 1):
-        said += [{"text": f"The loose part PART_{i} from four sides, not placed or turned as on the subject:"}, png(_part_picture(part, ren))]
-    said.append({"text": _ASK.replace("VIEWS", ", ".join(vnames))})
-    answer = post_json(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent", {"x-goog-api-key": api_key},
-                       {"contents": [{"parts": said}], "generationConfig": {"responseMimeType": "application/json", "temperature": 0.0}}, f"Gemini ({model})")
-    return _as_lists(json.loads("".join(p.get("text", "") for p in answer["candidates"][0]["content"]["parts"])))
+        said += [f"The loose part PART_{i} from four sides, not placed or turned as on the subject:", _part_picture(part, ren)]
+    return _as_lists(_ask_gemini(model, [*said, _ASK.replace("VIEWS", ", ".join(vnames))], _answer_schema([f"PART_{i}" for i in range(1, len(parts) + 1)], vnames)))
 EITHER = 255  # the label of a pixel that the masks of more than one part claim: which of them shows there is decided once the parts are placed (reshape.py, decide_labels())
 def _regions(raw_p: dict, vnames: list[str], pts_yx: bool) -> list[tuple[int, S.Region]]:
     """Every place the VLM found a part in: the part's number, and what to ask for its mask."""
@@ -118,7 +138,7 @@ def ground_parts_in_concepts(views: dict[str, CalibratedConceptView], concepts: 
     lmaps, all_inst = {vn: np.zeros((sz, sz), np.int32) for vn in vnames}, {p: {vn: [] for vn in vnames} for p in part_order}
     if asked == "none":
         if gemini_model is None:
-            warnings.warn("GEMINI_API_KEY is not set: the parts are found without Gemini, which is clearly worse (docs/quickstart.md)", stacklevel=2)
+            warnings.warn("no key for Gemini (GEMINI_API_KEY) is set: the parts are found without Gemini, which is clearly worse (docs/quickstart.md)", stacklevel=2)
         masks_by = "SAM 2.1 and DINOv2, without a VLM"
         lmaps = label_pictures({vn: views[vn] for vn in vnames}, sees, base_gpu, [part_gpus[p] for p in part_order], ren, device)
         middle = 0.5 * (base_gpu.verts_full.amin(0) + base_gpu.verts_full.amax(0)).cpu().numpy()

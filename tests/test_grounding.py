@@ -24,7 +24,7 @@ def ask(monkeypatch, tmp_path):
     asked = []
     mask = np.zeros((40, 40), bool)
     mask[10:30, 10:30] = True
-    for k in ("GEMINI_API_KEY", "GOOGLE_API_KEY"):
+    for k in ("GEMINI_API_KEY", "GOOGLE_API_KEY", *G.RESOLD):
         monkeypatch.delenv(k, raising=False)
 
     def gemini(views, concepts, parts, ren, model):
@@ -66,6 +66,23 @@ def test_what_was_saved_for_another_model_is_not_used(ask, tmp_path) -> None:
     assert ask("gemini-b") == ["gemini-b"]
     assert ask("none") == ["none"]
     assert json.loads((tmp_path / "stage2_grounding.json").read_text())["gemini_model"] == "none"
+
+
+@pytest.mark.parametrize(("key", "reply"), [
+    ("GEMINI_API_KEY", lambda text: {"candidates": [{"content": {"parts": [{"text": text}]}}]}),
+    ("AI_GATEWAY_API_KEY", lambda text: {"choices": [{"message": {"content": text}}]}),
+    ("OPENROUTER_API_KEY", lambda text: {"choices": [{"message": {"content": text}}]}),
+])
+def test_gemini_can_be_asked_with_any_of_the_keys(monkeypatch, key, reply) -> None:
+    for k in ("GEMINI_API_KEY", "GOOGLE_API_KEY", *G.RESOLD):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv(key, "secret")
+    sent = []
+    monkeypatch.setattr(G, "post_json", lambda url, headers, body, who: sent.append((url, headers, body, who)) or reply('{"parts": {}}'))
+    assert G._ask_gemini("gemini-x", ["where?", np.zeros((4, 4, 3), np.uint8)], G._answer_schema(["PART_1"], ["front"])) == {"parts": {}}
+    url, headers, body, who = sent[0]
+    assert "secret" in str(headers) and "secret" not in url + str(body) + who
+    assert "gemini-x" in url + str(body)
 
 
 def test_a_part_seen_left_and_right_but_never_in_the_middle_is_a_pair() -> None:

@@ -203,9 +203,11 @@ def solve_stages3_4(base_mesh: Mesh, part_meshes: dict[str, Mesh], part_gpus: di
     poses, work_m, work_g = {}, {}, {}
     for p_idx, pid in enumerate(grounding.part_order, 1):
         pg = grounding.parts[pid]
-        mirror, mu, gu, did_split = pg.instance_count >= 2, part_meshes[pid], part_gpus[pid], False
-        if mirror and (half := C.split_disjoint_bilateral_pair(mu, gu)) is not None:
-            mu, gu, did_split = half, C.build_gpu_mesh(half, pid, center=True, proxy_faces=8000, device=device), True
+        mu, gu = part_meshes[pid], part_gpus[pid]
+        did_split = (half := C.split_disjoint_bilateral_pair(mu, gu)) is not None  # one model that holds both of a pair: whoever counts may well say one
+        mirror = did_split or pg.instance_count >= 2
+        if did_split:
+            mu, gu = half, C.build_gpu_mesh(half, pid, center=True, proxy_faces=8000, device=device)
         work_m[pid], work_g[pid] = mu, gu
         excl = {vn: ((grounding.label_maps[vn] == p_idx) if vn in grounding.label_maps else pg.union_masks.get(vn, np.zeros_like(views[vn].fg))) for vn in vnames}
         occ = {vn: (np.logical_or.reduce([grounding.parts[q].union_masks[vn] for q in over_map[pid] if vn in grounding.parts[q].union_masks])
