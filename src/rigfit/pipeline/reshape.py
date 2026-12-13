@@ -2,16 +2,16 @@
 
 Every part moves, turns and grows as a whole, and it bends: it gets one smooth deformation of the
 space around it, a lattice of control points over its bounding box, blended by cubic B-splines, so
-that seams, loose pieces and inner faces all move together. Two settings hold a part back, each on
-its own: one that never bends is at most stretched along its own axes, and one that is not to be
-stretched bends, but the stretch of it as a whole is taken out. With both it keeps its shape. All of
-it is found at once, by gradient descent on what the cameras see:
+that seams, loose pieces and inner faces all move together. What the lattice does to a part is split in
+two: an affine map, the same everywhere, and the deformation that is left. Each has its own price, and
+each can be ruled out for a part; without either it keeps its shape. All of it is found at once, by
+gradient descent on what the cameras see:
 
   seen     every part covers the pixels the pictures' label maps give it, and no others
   front    where the pictures show a part that is there but hidden, it comes in front of what hides it
   outside  no part that bends sinks into the base: it gives way by bending, and stays where the pictures
-           put it (one that never bends may be mounted into the base)
-  strain   stretching and shearing a part costs
+           put it (one that may not deform may be mounted into the base)
+  strain   stretching and shearing a part costs, and more so where it differs from place to place
 
 What that is too coarse to settle, stack() settles vertex by vertex on the parts that bend: where
 a picture shows a part, that part lies in front, and what lies close under it is laid in order on
@@ -43,7 +43,8 @@ STEPS = 100
 RESOLUTION = 256
 SCALES = 5  # the label images are compared at this many resolutions, each half the one before
 RATE = 0.004  # first step, as a share of a part's size, or of half a picture for a camera
-STRAIN = 0.5  # what unit strain costs, against a part missing all of its pixels
+AFFINE = 0.5  # what unit strain costs if it is the same in all of a part, against the part missing all of its pixels
+DEFORM = 0.5  # what it costs beyond that, against the same, for a part whose deform is 1
 FRONT = 20.0  # what being hidden by the scene's whole size costs, against the same
 OUTSIDE = 20.0  # what sinking into the base by the scene's whole size costs, against the same
 REACH = 0.05  # a part hidden deeper than this share of the scene's size is behind something for real
@@ -58,9 +59,8 @@ class Part:
     label: int  # the label the pictures give this part: 1 and up, 0 is the base
     verts: np.ndarray  # (N, 3) every vertex, as placed
     coarse: tuple[np.ndarray, np.ndarray]  # (n, 3) vertices and (f, 3) faces of a coarse copy, as placed
-    flex: float = 1.0  # how freely it bends: strain costs that many times less. 0: it never bends
-    stretch: bool = True  # whether its proportions may change as a whole
-    axes: np.ndarray | None = None  # (3, 3) its own axes, in columns, as placed: along these a part that never bends is stretched
+    affine: bool = True  # whether its proportions may change as a whole
+    deform: float = 1.0  # how freely it deforms beyond that: it costs that many times less. 0: never
     twin: tuple[np.ndarray, float] | None = None  # plane (unit normal, offset) the part has a mirrored copy across
 
 
@@ -107,15 +107,10 @@ class Lattice:
         each = torch.einsum("ni,nj,nk->nijk", *weights).flatten(1)
         return torch.linalg.pinv(torch.tensor(x - x.mean(0), dtype=torch.float32)) @ (each - each.mean(0))
 
-    def allowed(self, u: torch.Tensor, bend: bool, stretch: bool, axes: torch.Tensor, fit: torch.Tensor) -> torch.Tensor:
-        """What of the control displacements u a part may do. Its stretch as a whole is the symmetric part of the matrix that fits its points' displacement."""
-        if bend and stretch:
-            return u
+    def affine(self, u: torch.Tensor, fit: torch.Tensor) -> torch.Tensor:
+        """The control displacements of the affine part of u: the symmetric part of the matrix that fits the part's points best. (Turning is no strain.)"""
         matrix = fit @ u.flatten(0, 2)
-        whole = 0.5 * (matrix + matrix.T)
-        if bend:
-            return u - self.rest @ whole
-        return self.rest @ axes @ torch.diag(torch.diag(axes.T @ whole @ axes)) @ axes.T
+        return self.rest @ (0.5 * (matrix + matrix.T))
 
 
 class Cameras:
@@ -371,26 +366,27 @@ def reshape(
         lat = Lattice(lo - pad, hi + pad, LATTICE)
         lattices.append(lat)
         at = lat.weights(p.coarse[0])
-        weights.append([w.to(device) for w in at] if p.flex or p.stretch else None)
+        weights.append([w.to(device) for w in at] if p.affine or p.deform else None)
         fits.append(Lattice.linear_fit(p.coarse[0], at))
         rest.append(tensor(p.coarse[0]))
         faces.append(tensor(p.coarse[1], torch.int32))
         planes.append(None if p.twin is None else (tensor(p.twin[0]), float(p.twin[1])))
         centres.append(tensor(0.5 * (lo + hi)))
         wholes.append(torch.zeros(7, requires_grad=True))  # turn (3), move (3, in sizes of the part), grow (1, log)
-        bends.append(torch.zeros(LATTICE, LATTICE, LATTICE, 3, requires_grad=True) if p.flex or p.stretch else None)
+        bends.append(torch.zeros(LATTICE, LATTICE, LATTICE, 3, requires_grad=True) if p.affine or p.deform else None)
     diag = [float(np.linalg.norm(lat.size)) for lat in lattices]
     params = wholes + [x for x in bends if x is not None]
-    axes = [torch.eye(3) if p.axes is None else torch.tensor(p.axes, dtype=torch.float32) for p in parts]
 
-    def bent(i):
-        """Part i's control points' displacements, as far as its settings allow them."""
-        return lattices[i].allowed(bends[i] * diag[i], parts[i].flex > 0, parts[i].stretch, axes[i], fits[i])
+    def split(i):
+        """Part i's control points' displacements, as far as its settings allow them: the affine map's, and those of the deformation that is left."""
+        u = bends[i] * diag[i]
+        whole = lattices[i].affine(u, fits[i])
+        return whole * parts[i].affine, (u - whole) * (parts[i].deform > 0)
 
     def shape(i):
         """Part i's whole motion as a matrix and a shift, and its control points' displacements if its shape may change: on the device."""
         matrix = torch.exp(wholes[i][6]) * turned(wholes[i][:3]).T
-        return matrix.to(device), (wholes[i][3:6] * diag[i]).to(device), None if bends[i] is None else bent(i).to(device)
+        return matrix.to(device), (wholes[i][3:6] * diag[i]).to(device), None if bends[i] is None else sum(split(i)).to(device)
 
     def moved(i, x, w, matrix, shift, bend):
         """Where the points x of part i are now; w their weights in its lattice."""
@@ -424,8 +420,8 @@ def reshape(
                      torch.cat([mesh_faces[m] + int(off) for m, off in zip(members, offsets)]).contiguous()))
     want_kind = F.interpolate(tensor(labels)[:, None], size=(resolution, resolution), mode="nearest")[:, 0].long()
     margin, reach = MARGIN * size, REACH * size
-    price = tensor([STRAIN / (p.flex or 1.0) for p in parts])  # of strain; being stretched has the default price for a part that never bends
-    soft = [i for i, p in enumerate(parts) if p.flex]
+    price = tensor([[AFFINE, DEFORM / (p.deform or 1.0)] for p in parts])
+    soft = [i for i, p in enumerate(parts) if p.deform]
     picks = [torch.linspace(0, len(rest[i]) - 1, min(len(rest[i]), 2048), device=device).long() for i in soft]
     probes = [(rest[i][pick], [w[pick] for w in weights[i]]) for i, pick in zip(soft, picks)]  # the points of every part that bends that the base is asked about
 
@@ -457,7 +453,7 @@ def reshape(
             inside = F.relu(margin - outside(torch.cat([moved(i, x, w, shapes[i][0].detach(), shapes[i][1].detach(), shapes[i][2]) for i, (x, w) in zip(soft, probes)])))
             for i, part in zip(soft, inside.split([len(pick) for pick in picks])):
                 sunk[i] = part.mean() / size
-        strained = [torch.zeros(()) if bends[i] is None else lattices[i].strain(bent(i)) for i in range(len(parts))]
+        strained = [torch.zeros(2) if bends[i] is None else torch.stack([lattices[i].strain(u) for u in split(i)]) for i in range(len(parts))]
         return seen, torch.stack(front), torch.stack(sunk), torch.stack(strained).to(device)
 
     def total(seen, front, sunk, strained):
@@ -497,12 +493,12 @@ def aim_views(base_gpu: C.GpuMesh, views: dict, grounding, ren: C.NvDiffRenderer
     return {**views, **{vn: replace(views[vn], cam=cam, **seen) for vn, cam, seen in zip(names, cams, see_base(base_gpu, cams, ren))}}, report
 
 
-def reshape_parts(base: Mesh, base_gpu: C.GpuMesh, posed: dict[str, Mesh], poses: dict, views: dict, grounding, side: np.ndarray, ctx, flex: Mapping[str, float],
-                  no_stretch: Collection[str] = (), device: str = "cuda") -> tuple[dict[str, Mesh], dict]:
-    """Stage 4b: the posed parts, moved and reshaped, as far as each one's flex and no_stretch allow, to the pictures' label maps; mirrored copies stay mirror images."""
+def reshape_parts(base: Mesh, base_gpu: C.GpuMesh, posed: dict[str, Mesh], poses: dict, views: dict, grounding, side: np.ndarray, ctx, affine: Mapping[str, bool],
+                  deform: Mapping[str, float], device: str = "cuda") -> tuple[dict[str, Mesh], dict]:
+    """Stage 4b: the posed parts, moved and reshaped, as far as each one's affine and deform allow, to the pictures' label maps; mirrored copies stay mirror images."""
     bv = base.vertices.astype(np.float32)
     middle, hull = float(0.5 * ((bv @ side).min() + (bv @ side).max())), WarpMeshBVH(bv, base.faces.astype(np.int32), device=device)
-    parts = [Part(i, posed[pid].vertices, C.simplify_mesh_proxy(posed[pid], target_faces=8000), flex[pid], pid not in no_stretch, poses[pid].rotation,
+    parts = [Part(i, posed[pid].vertices, C.simplify_mesh_proxy(posed[pid], target_faces=8000), affine[pid], deform[pid],
                   (side, middle) if poses[pid].mirror_pair else None) for i, pid in enumerate(grounding.part_order, 1)]
     moved, report = reshape((base_gpu.verts_proxy, base_gpu.faces_proxy), parts, *_pictures(views, grounding), lambda x: warp_sdf(x, hull),
                             float(np.linalg.norm(bv.max(0) - bv.min(0))), ctx=ctx, device=device)

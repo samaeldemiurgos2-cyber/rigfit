@@ -8,7 +8,7 @@ import pytest
 
 from rigfit import Asset, GltfCodec, __version__, export_separated_parts
 from rigfit.cli import build_parser, main
-from rigfit.pipeline.flex import per_part
+from rigfit.pipeline.freedom import affine, deform, per_part
 
 
 def test_cli_inspect_reads_glb(box, tmp_path, capsys) -> None:
@@ -53,8 +53,7 @@ def test_cli_assemble_argument_parsing(tmp_path) -> None:
     assert args.device == "cuda"
     assert args.output_mode == "assembled"
     assert args.part_frame == "local"
-    assert args.flex == 1.0
-    assert args.part_flex == args.no_stretch == []
+    assert args.affine == args.deform == []
     assert args.contact is False
 
     args_parts = parser.parse_args(
@@ -67,22 +66,20 @@ def test_cli_assemble_argument_parsing(tmp_path) -> None:
             "world",
             "--flex",
             "2",
-            "--part-flex",
+            "--deform",
             "cape=3",
             "belt=0",
-            "--no-stretch",
-            "cape",
-            "sword",
+            "--affine",
+            "sword=0",
         ]
     )
     assert args_parts.output_mode == "parts"
     assert args_parts.part_frame == "world"
-    assert args_parts.flex == 2.0
-    assert args_parts.part_flex == [("cape", 3.0), ("belt", 0.0)]
-    assert args_parts.no_stretch == ["cape", "sword"]
+    assert args_parts.deform == [("", 2.0), ("cape", 3.0), ("belt", 0.0)]  # --flex is the old name of --deform
+    assert args_parts.affine == [("sword", False)]
 
 
-@pytest.mark.parametrize("option", [["--no-stretch", "helmat"], ["--part-flex", "helmat=2"]])
+@pytest.mark.parametrize("option", [["--affine", "helmat=0"], ["--deform", "helmat=2"]])
 def test_cli_assemble_rejects_a_name_that_is_no_part_of_any_scene(option, tmp_path) -> None:
     (tmp_path / "scene_a" / "parts_raw").mkdir(parents=True)
     (tmp_path / "scene_a" / "parts_raw" / "helmet.glb").touch()
@@ -90,24 +87,26 @@ def test_cli_assemble_rejects_a_name_that_is_no_part_of_any_scene(option, tmp_pa
         main(["assemble", str(tmp_path / "scene_a"), *option])
 
 
-@pytest.mark.parametrize("raw", ["cape", "cape=0.1", "cape=soft", "=2"])
-def test_cli_assemble_rejects_an_invalid_part_flex(raw, tmp_path) -> None:
+@pytest.mark.parametrize("option", ["--affine cape", "--affine cape=0.5", "--deform cape=soft", "--deform =2"])
+def test_cli_assemble_rejects_an_invalid_value_for_a_part(option, tmp_path) -> None:
     with pytest.raises(SystemExit):
-        build_parser().parse_args(["assemble", str(tmp_path / "scene_a"), "--part-flex", raw])
+        build_parser().parse_args(["assemble", str(tmp_path / "scene_a"), *option.split()])
 
 
-def test_per_part_gives_every_part_the_scenes_flex_unless_it_has_its_own() -> None:
-    assert per_part(["cape", "belt"], 2.0, {"belt": 0}, ["cape"]) == {"cape": 2.0, "belt": 0.0}
-    with pytest.raises(ValueError, match="no_stretch names no part"):
-        per_part(["cape"], 1.0, {}, ["cap"])
+def test_per_part_takes_one_value_for_all_or_values_by_name() -> None:
+    assert per_part(["cape", "belt"], deform, 2) == {"cape": 2.0, "belt": 2.0}
+    assert per_part(["cape", "belt"], affine, {"belt": False}) == {"cape": True, "belt": False}
+    with pytest.raises(ValueError, match="deform names no part"):
+        per_part(["cape"], deform, {"cap": 0})
 
 
-@pytest.mark.parametrize("flex", ["0.1", "5", "nan", "inf", "soft"])
-def test_cli_assemble_rejects_invalid_flex(flex, tmp_path, capsys) -> None:
+@pytest.mark.parametrize("value", ["-1", "5", "nan", "inf", "soft"])
+@pytest.mark.parametrize("option", ["--deform", "--flex"])
+def test_cli_assemble_rejects_an_invalid_deform(option, value, tmp_path, capsys) -> None:
     with pytest.raises(SystemExit) as exc:
-        build_parser().parse_args(["assemble", str(tmp_path / "scene_a"), "--flex", flex])
+        build_parser().parse_args(["assemble", str(tmp_path / "scene_a"), f"{option}={value}"])
     assert exc.value.code == 2
-    assert "flex must be a number from 0.25 to 4" in capsys.readouterr().err
+    assert "deform must be a number from 0 to 4" in capsys.readouterr().err
 
 
 def test_cli_version(capsys) -> None:

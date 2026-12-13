@@ -47,21 +47,20 @@ Jointly refines all part transforms via differentiable silhouette, depth, and la
 
 ### Stage 4b — Reshape to the Concept Views (`reshape.py`)
 Moves, turns, grows and bends the posed parts until the scene, rendered through the calibrated cameras, shows what the concept views' label maps show. All parts are solved at once by gradient descent on antialiased label renders:
-- **Every part:** Bends through one cubic B-spline lattice per part and stays outside the base. Staying outside only bends a part: where it is, how it is turned and how large it is, the concept views alone decide.
-- **Parts that never bend (`--part-flex PART=0`):** Are at most stretched along their own axes, at the default price of strain, and may be mounted into the base.
-- **Parts that keep their proportions (`--no-stretch`):** Bend, but their stretch as a whole (the symmetric part of the matrix that best fits the displacement of the part's points) is taken out; they grow evenly only. Stage 4 does not size them per axis either.
-- **Both:** The part keeps its exact shape and is only moved, turned and sized as a whole.
-- **Price of strain (`--flex`):** Stretching, shearing and bending cost in proportion to the squared strain; `--flex` divides the price, `--part-flex` for a single part.
+- **Every part:** Has one cubic B-spline lattice and stays outside the base. Staying outside only changes a part's shape: where it is, how it is turned and how large it is, the concept views alone decide.
+- **Affine (`--affine`, on by default):** What the lattice does is split in two. The affine part is the symmetric part of the matrix that best fits the displacement of the part's points: its proportions change the same way everywhere. Without it, Stage 4 does not size the part per axis either.
+- **Deform (`--deform`, default 1, 0 to 4):** The free-form deformation that is left. Both are charged by their squared strain, at separate prices; `--deform` divides the second. A part whose deform is 0 may be mounted into the base.
+- **Neither:** The part keeps its exact shape and is only moved, turned and sized as a whole.
 
 ### Stage 5 — Rigid-Preserving Contact Fitting & Export (`deform.py`, `export.py`, `vol_cage.py`, `warp_bvh.py`, `crossings.py`)
 The contact fitting runs only with `--contact`, between Stage 4b and Stage 5b. It resolves mesh-to-mesh intersections without crushing hard-surface geometry:
-- **Parts that never bend (`--part-flex PART=0`):** Preserves their shape via symmetric `Sim(3)` micro-clearance against Warp GPU BVH signed distances.
+- **Parts that never deform (`--deform PART=0`):** Preserves their shape via symmetric `Sim(3)` micro-clearance against Warp GPU BVH signed distances.
 - **All other parts:** Adapts only colliding regions via a rest-anchored volumetric B-spline cage (`vol_cage.py`) followed by localized C++ `ipctk` exact edge/triangle crossing polish (`crossings.py`).
-- **Deformation budget (`flex.py`, `--flex`, default 1.0, range 0.25–4):** Scales the shells' per-vertex displacement cap (3.8% of the base bounding-box diagonal at 1.0, down to 1.6% on stiff shells) and cage drift limit, and divides the rest-anchor weight by the same factor. Rigid parts are unaffected.
+- **Deformation budget (`freedom.py`, `--deform`, default 1, 0 to 4):** Scales the shells' per-vertex displacement cap (3.8% of the base bounding-box diagonal at 1.0, down to 1.6% on stiff shells) and cage drift limit, and divides the rest-anchor weight by the same factor. Rigid parts are unaffected.
 - **Export (`export.py`, pure-Python CPU-safe):** Denormalizes every fitted part back to world space and writes either a single Khronos-validated modular `.glb` (`--output-mode assembled`), separated `base.glb` + `parts/<name>.glb` files with a glTF 2.0 `SE(3)` placement manifest `assembly.json` (`--output-mode parts`, supporting `--part-frame local|world`), or both (`--output-mode both`), preserving the original base skeleton, inverse-bind matrices, animations, and PBR materials.
 
 ### Stage 5b — Layer Order (`reshape.py`)
-Puts stacked layers in the order the concept views show. Along every camera ray, the surfaces lying on the part a view shows there, or with it on the ground (the base and the parts that never bend), are sorted a small margin apart, and the part shown comes to the front. Rigid parts do not move. The others stay out of the ground, except under a rigid part that a view shows lying on the ground closer than that margin: there they go under the rigid part.
+Puts stacked layers in the order the concept views show. Along every camera ray, the surfaces lying on the part a view shows there, or with it on the ground (the base and the parts that never deform), are sorted a small margin apart, and the part shown comes to the front. Rigid parts do not move. The others stay out of the ground, except under a rigid part that a view shows lying on the ground closer than that margin: there they go under the rigid part.
 
 ### Optional Stage 6 — VLM Visual Critic (`critic.py`)
 Enabled with `--critic`: renders the assembled turnaround and inspects per-part chirality and orientation, triggering targeted re-solve passes only when a repair strictly improves the critique score.

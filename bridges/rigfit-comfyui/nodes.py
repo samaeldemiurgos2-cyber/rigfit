@@ -374,7 +374,7 @@ class RigFitAssemble:
                 device=device,
                 output_mode=output_mode,
                 part_frame=part_frame,
-                flex=float(flex),
+                deform=float(flex),
             )
         finally:
             shutil.rmtree(staging_root, ignore_errors=True)

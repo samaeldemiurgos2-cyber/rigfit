@@ -5,20 +5,26 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 from rigfit import __version__
 from rigfit.codecs import GltfCodec, StaticMeshCodec
 from rigfit.pipeline.export import VALID_OUTPUT_MODES, VALID_PART_FRAMES
-from rigfit.pipeline.flex import DEFAULT_FLEX, FLEX_MAX, FLEX_MIN, validate_flex, validate_part_flex
+from rigfit.pipeline.freedom import DEFORM_MAX, affine, deform
 
 
 def _cmd_assemble(args: argparse.Namespace) -> int:
     parts = {scene_dir: {p.stem for p in (scene_dir / "parts_raw").glob("*.glb")} for scene_dir in args.scene_dirs}
-    part_flex = dict(args.part_flex)
-    for option, names in (("--part-flex", part_flex), ("--no-stretch", args.no_stretch)):
-        if unknown := sorted(set(names).difference(*parts.values())):
-            raise ValueError(f"{option} names no part of the scenes given: {unknown}")
+    for setting in ("affine", "deform"):
+        named = {name for name, _ in getattr(args, setting) if name}
+        if unknown := sorted(named.difference(*parts.values())):
+            raise ValueError(f"--{setting} names no part of the scenes given: {unknown}")
+
+    def settings(given: list[tuple[str, object]], scene_dir: Path) -> dict[str, object]:
+        """Every part's value: its own, or else the one given for all parts, or else 1."""
+        values = dict(given)
+        return {p: values.get(p, values.get("", 1)) for p in parts[scene_dir]}
 
     from rigfit.pipeline.common import NvDiffRenderer
     from rigfit.pipeline.pipeline import assemble_scene
@@ -35,9 +41,8 @@ def _cmd_assemble(args: argparse.Namespace) -> int:
                 device=args.device,
                 output_mode=args.output_mode,
                 part_frame=args.part_frame,
-                flex=args.flex,
-                part_flex={p: x for p, x in part_flex.items() if p in parts[scene_dir]},
-                no_stretch=parts[scene_dir].intersection(args.no_stretch),
+                affine=settings(args.affine, scene_dir),
+                deform=settings(args.deform, scene_dir),
                 contact=args.contact,
             )
         )
@@ -113,21 +118,19 @@ def _cmd_inspect(args: argparse.Namespace) -> int:
     return 0
 
 
-def _flex_arg(raw: str) -> float:
-    try:
-        return validate_flex(raw)
-    except ValueError as exc:
-        raise argparse.ArgumentTypeError(str(exc)) from exc
+def _per_part_arg(setting: Callable[[str], object]) -> Callable[[str], tuple[str, object]]:
+    """Parses X (for all parts, under the name "") or PART=X."""
 
+    def parse(raw: str) -> tuple[str, object]:
+        part, named, value = raw.rpartition("=")
+        if named and not part:
+            raise argparse.ArgumentTypeError(f"expected X or PART=X, got {raw!r}")
+        try:
+            return part, setting(value)
+        except ValueError as exc:
+            raise argparse.ArgumentTypeError(str(exc)) from exc
 
-def _part_flex_arg(raw: str) -> tuple[str, float]:
-    part, _, value = raw.rpartition("=")
-    if not part:
-        raise argparse.ArgumentTypeError(f"expected PART=X, got {raw!r}")
-    try:
-        return part, validate_part_flex(value)
-    except ValueError as exc:
-        raise argparse.ArgumentTypeError(str(exc)) from exc
+    return parse
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -175,40 +178,32 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     p_asm.add_argument(
-        "--flex",
-        type=_flex_arg,
-        default=DEFAULT_FLEX,
-        metavar="X",
-        help=(
-            "How freely the parts may be reshaped to match the concept views, as a multiple of the "
-            f"default ({FLEX_MIN:g}-{FLEX_MAX:g}, default {DEFAULT_FLEX:g}): strain costs that many times less, "
-            "and with --contact Stage 5 may move the parts that many times farther. Raise it (e.g. 2) for a "
-            "closer match; lower it to keep shapes closer to the input."
-        ),
-    )
-    p_asm.add_argument(
-        "--part-flex",
-        type=_part_flex_arg,
+        "--affine",
+        type=_per_part_arg(affine),
         nargs="+",
         action="extend",
         default=[],
-        metavar="PART=X",
+        metavar="[PART=]0|1",
         help=(
-            "The flex of single parts, in place of --flex (e.g. --part-flex cape=3 helmet=0). "
-            "0: the part never bends. Parts are named by file name in parts_raw/ without the extension."
+            "Whether a part's proportions may change as a whole (an affine map: longer, wider, flatter), for all parts "
+            "or for single ones (e.g. --affine sword=0). Default 1. Parts are named by file name in parts_raw/ without "
+            "the extension. Every part is always moved, turned and sized evenly."
         ),
     )
     p_asm.add_argument(
-        "--no-stretch",
+        "--deform",
+        type=_per_part_arg(deform),
         nargs="+",
         action="extend",
         default=[],
-        metavar="PART",
+        metavar="[PART=]X",
         help=(
-            "Parts that must keep their proportions: they are moved, turned and sized evenly, never made "
-            "longer, wider or flatter as a whole. They may still bend; with a flex of 0 as well, a part keeps its exact shape."
+            f"How freely a part may deform beyond that, differently from place to place (0-{DEFORM_MAX:g}), for all parts "
+            "or for single ones (e.g. --deform 0.5 cape=3 sword=0). 0: never. Default 1, a small amount: enough to put "
+            "right what an affine map cannot. With --contact it also scales how far Stage 5 may move a part's surface."
         ),
     )
+    p_asm.add_argument("--flex", dest="deform", type=_per_part_arg(deform), nargs=1, action="extend", help="The old name of --deform.")
     p_asm.add_argument(
         "--contact",
         action="store_true",

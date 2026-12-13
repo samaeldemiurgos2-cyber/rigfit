@@ -61,26 +61,23 @@ def test_strain_charges_stretch_and_shear_but_not_turning() -> None:
     assert float(lat.strain(torch.tensor(grid @ skew.T + 0.7, dtype=torch.float32))) == pytest.approx(0.0, abs=1e-9)
 
 
-def test_a_part_that_never_bends_is_stretched_along_its_own_axes_and_one_that_keeps_its_proportions_only_bends() -> None:
+def test_the_affine_part_of_a_displacement_is_what_fits_the_parts_own_points_best_and_the_rest_has_none() -> None:
     lat, _ = _lattice_and_rest_points()
     rng = np.random.default_rng(2)
     u = torch.tensor(rng.normal(size=(5, 5, 5, 3)) * 0.1, dtype=torch.float32)
-    axes = torch.tensor(np.linalg.qr(rng.normal(size=(3, 3)))[0], dtype=torch.float32)
     x = lat.lo + lat.size * rng.uniform(size=(300, 3)) ** 3  # a part that fills its box unevenly
     weights = lat.weights(x)
-    of_part = Lattice.linear_fit(x, weights)
+    whole = lat.affine(u, Lattice.linear_fit(x, weights))
 
-    def field(bend: bool, stretch: bool) -> tuple[np.ndarray, np.ndarray]:
-        """The matrix that fits the displacement of the part's points best, in the part's axes, and what it leaves."""
-        moved = Lattice.move(weights, lat.allowed(u, bend, stretch, axes, of_part)).numpy()
-        fit, *_ = np.linalg.lstsq(np.c_[x, np.ones(len(x))], moved, rcond=None)
-        return axes.numpy().T @ fit[:3] @ axes.numpy(), moved - np.c_[x, np.ones(len(x))] @ fit
+    def fitted(displacements: torch.Tensor) -> tuple[np.ndarray, np.ndarray]:
+        """The matrix that fits the displacement of the part's points best, and what it leaves."""
+        moved, at = Lattice.move(weights, displacements).numpy(), np.c_[x, np.ones(len(x))]
+        fit, *_ = np.linalg.lstsq(at, moved, rcond=None)
+        return fit[:3], moved - at @ fit
 
-    linear, left = field(bend=False, stretch=True)
-    assert np.abs(left).max() < 1e-5 and np.abs(linear - np.diag(np.diag(linear))).max() < 1e-5 and np.abs(linear).max() > 1e-3
-    linear, left = field(bend=True, stretch=False)
-    assert np.abs(linear + linear.T).max() < 1e-5 and np.abs(left).max() > 1e-2
-    assert torch.equal(lat.allowed(u, True, True, axes, of_part), u)
+    (every, _), (matrix, left), (other, rest) = fitted(u), fitted(whole), fitted(u - whole)
+    assert np.allclose(matrix, 0.5 * (every + every.T), atol=1e-5) and np.abs(left).max() < 1e-5
+    assert np.abs(other + other.T).max() < 1e-5 and np.abs(rest).max() > 1e-2
 
 
 @needs_gpu
@@ -97,23 +94,22 @@ def test_aim_finds_the_cameras_that_see_the_base_where_the_pictures_show_it_what
 
 
 @needs_gpu
-def test_reshape_stretches_a_part_to_its_pixels_as_far_as_flex_allows_and_not_where_it_must_keep_its_proportions() -> None:
+def test_reshape_stretches_a_part_to_its_pixels_if_it_may_change_its_proportions_and_only_grows_it_if_not() -> None:
     n = 9
     plate = _sheet((-0.1, 0.1), (-0.1, 0.1), -0.05, n=n)
     picture = _picture((1, (-0.2, 0.2), (-0.1, 0.1)))  # the picture shows the plate twice as wide, and no taller
 
-    def edges(flex: float, stretch: bool = True) -> tuple[float, float]:
+    def edges(affine: bool, deform: float) -> tuple[float, float]:
         """How long the plate's edges along x and along y are afterwards."""
-        (moved,), report = reshape(tuple(map(torch.tensor, _sheet((-0.5, 0.5), (-0.5, 0.5), 0.0))), [Part(1, plate[0], plate, flex, stretch)], [CAMERA], picture,
+        (moved,), report = reshape(tuple(map(torch.tensor, _sheet((-0.5, 0.5), (-0.5, 0.5), 0.0))), [Part(1, plate[0], plate, affine, deform)], [CAMERA], picture,
                                    outside=lambda x: torch.ones(len(x), device=x.device), size=1.0)
         assert report["after"]["seen"][0] < report["before"]["seen"][0]
         return float(np.linalg.norm(moved[n * (n - 1)] - moved[0])), float(np.linalg.norm(moved[n - 1] - moved[0]))
 
-    (stiff_wide, stiff_tall), (loose_wide, loose_tall) = edges(0.25), edges(4.0)
-    assert 1.0 < stiff_wide / stiff_tall < loose_wide / loose_tall <= 2.05
-    wide, tall = edges(0.0)  # it never bends, but it is stretched
-    assert 1.0 < wide / tall
-    wide, tall = edges(0.0, stretch=False)
+    for deform in (0.0, 1.0):
+        wide, tall = edges(True, deform)
+        assert 1.1 < wide / tall <= 2.05
+    wide, tall = edges(False, 0.0)
     assert wide == pytest.approx(tall, rel=1e-5) and wide > 0.2  # it has grown, and that is all
 
 

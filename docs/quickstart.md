@@ -72,11 +72,11 @@ rigfit assemble my_character --out rigfit_out --output-mode both --part-frame lo
 # Optional: run Stage 6 VLM visual critic after assembly
 rigfit assemble my_character --out rigfit_out --critic
 
-# Optional: let the parts be reshaped further to match the views (default 1.0; see below)
-rigfit assemble my_character --out rigfit_out --flex 2
+# Optional: let all parts deform further to match the views (default 1; see below)
+rigfit assemble my_character --out rigfit_out --deform 2
 
-# Optional: set single parts (file names in parts_raw/, without .glb): the cape bends more, the belt never bends, the sash keeps its proportions
-rigfit assemble my_character --out rigfit_out --part-flex cape=3 belt=0 --no-stretch sash
+# Optional: set single parts (file names in parts_raw/, without .glb): the cape deforms more, the belt never, the sword keeps its exact shape
+rigfit assemble my_character --out rigfit_out --deform cape=3 belt=0 sword=0 --affine sword=0
 
 # Optional: also run the Stage 5 contact stage (fewer mesh crossings, a looser match to the views)
 rigfit assemble my_character --out rigfit_out --contact
@@ -104,29 +104,24 @@ Each scene writes to `<out>/<scene_name>/`:
 - **`local` (default):** Each `parts/<name>.glb` is centered at `(0, 0, 0)` in its local rigid frame; `assembly.json` stores the exact proper `SE(3)` transform (`scale = [1, 1, 1]`, `det(R) = +1`) to place it onto `base.glb`.
 - **`world`:** Each `parts/<name>.glb` stores final base-aligned world vertices directly; `assembly.json` records identity placement transforms alongside `world_pivot` and `world_orientation_quat_xyzw`.
 
-#### What Each Part May Do (`--part-flex`, `--no-stretch`)
+#### What May Happen to a Part's Shape (`--affine`, `--deform`)
 
-Every part is moved, turned and sized to match the concept views. Two more things may happen to its shape, and each can be set per part:
+Every part is moved, turned and sized evenly (a similarity transform, `Sim(3)`) to match the concept views. Two more things may happen to it, and each can be set for all parts or for single ones:
 
-| | stretched as a whole (longer, wider, flatter) | bent |
+- **`--affine 0|1` (default `1`):** one matrix for the whole part, so that its proportions may change: longer, wider, flatter.
+- **`--deform X` (default `1`, from `0` to `4`):** a smooth free-form deformation on top, which differs from place to place: bending, bulging, tapering. The default allows a small amount, enough to put right what an affine map cannot. `X` divides what it costs; `0` is never.
+
+| | proportions change | deforms |
 |---|---|---|
-| default | yes | yes, as `--flex` allows |
-| `--part-flex cape=3` | yes | more freely than the others (`0.25`–`4`) |
-| `--part-flex belt=0` | yes | never |
-| `--no-stretch sash` | no | yes |
-| `--part-flex sword=0 --no-stretch sword` | no | never: it keeps its exact shape |
+| default | yes | a little |
+| `--deform cape=3` | yes | more |
+| `--deform belt=0` | yes | never |
+| `--affine sash=0` | no | a little |
+| `--affine sword=0 --deform sword=0` | no | never: it keeps its exact shape |
 
-Name a part by its file name in `parts_raw/` without the extension; a mirrored pair is named once. With several scenes in one call, each scene uses the names it has. `assembly.json` records the choice per part (`kinematic_class`, `deformed`).
+Name a part by its file name in `parts_raw/` without the extension; a mirrored pair is named once. `--deform 2 belt=0` sets all parts and one exception. With several scenes in one call, each scene uses the names it has. `report.json` records every part's values. `--flex` is the old name of `--deform`.
 
-#### Deformation Budget (`--flex`)
-
-Bending has a price, in proportion to the squared strain. `--flex` divides that price. With `--contact`, Stage 5 also moves the parts that are not rigid as far as needed to resolve intersections, within a budget: by default each vertex may move up to 3.8% of the base model's bounding-box diagonal (less on stiff shells); `--flex` scales that budget, the cage drift limit, and inversely the pull back to the input shape.
-
-- **`1.0` (default):** The default balance between fit and shape fidelity.
-- **Above 1 (e.g. `2`):** Use for a closer match to the views, or with `--contact` when an inner layer still pokes through an outer one, such as a robe collar showing through a scarf. Start with `1.5`–`2`: much higher values let shells crease visibly.
-- **Below 1 (down to `0.25`):** Keeps authored shapes closer to the input, at the cost of a looser match.
-
-Accepted range: `0.25`–`4`. `--part-flex` sets it for single parts, where `0` is allowed too. `report.json` records every part's value as `flex`, and the parts that keep their proportions as `no_stretch`.
+With `--contact`, `--deform` also sets how far Stage 5 may move a part's surface to resolve intersections: at `1` each vertex may move up to 3.8% of the base model's bounding-box diagonal (less on stiff shells). Raise it to `1.5`–`2` if an inner layer still pokes through an outer one; much higher values let shells crease visibly.
 
 ## 5. Run from Python
 
@@ -138,9 +133,8 @@ report = assemble_scene(
     out_dir="rigfit_out/my_character",
     output_mode="both",   # "assembled" | "parts" | "both"
     part_frame="local",   # "local" | "world"
-    flex=1.0,             # how freely parts are reshaped, 0.25-4
-    part_flex={"cape": 3, "belt": 0},  # the same for single parts; 0: never bends
-    no_stretch=("sash",),  # parts that keep their proportions
+    affine=True,          # may proportions change: one value for all parts, or {"sword": False}
+    deform=1.0,           # how freely parts deform beyond that, 0-4: one value for all, or {"cape": 3, "sword": 0}
     contact=False,        # also run the Stage 5 contact stage
     run_critic=False,
     device="cuda",

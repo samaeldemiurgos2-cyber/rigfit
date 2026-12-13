@@ -205,7 +205,7 @@ def test_assemble_orchestration_mocked(
         device: str = "cuda",
         output_mode: str = "assembled",
         part_frame: str = "local",
-        flex: float = 1.0,
+        deform: float = 1.0,
     ) -> dict:
         captured["scene_dir"] = Path(scene_dir)
         captured["out_dir"] = Path(out_dir)
@@ -213,7 +213,7 @@ def test_assemble_orchestration_mocked(
         captured["device"] = device
         captured["output_mode"] = output_mode
         captured["part_frame"] = part_frame
-        captured["flex"] = flex
+        captured["deform"] = deform
 
         meta = json.loads((scene_dir / "meta.json").read_text(encoding="utf-8"))
         captured["meta"] = meta
@@ -259,7 +259,7 @@ def test_assemble_orchestration_mocked(
     assert captured["staged_parts"] == ["cape.glb", "helmet.glb"]
     assert captured["n_stage5_steps"] == 0
     assert captured["device"] == "cuda"
-    assert captured["flex"] == 2.0
+    assert captured["deform"] == 2.0
     assert abs(captured["front_mean"] - 0.2) < 0.01
     assert not captured["scene_dir"].exists()
 
@@ -287,12 +287,12 @@ def test_assemble_orchestration_mocked(
         device: str = "cuda",
         output_mode: str = "assembled",
         part_frame: str = "local",
-        flex: float = 1.0,
+        deform: float = 1.0,
     ):
         captured_fb["n_stage5_steps"] = n_stage5_steps
         captured_fb["output_mode"] = output_mode
         captured_fb["part_frame"] = part_frame
-        captured_fb["flex"] = flex
+        captured_fb["deform"] = deform
         captured_fb["parts"] = sorted(p.name for p in (scene_dir / "parts_raw").glob("*.glb"))
         manifest = out_dir / "assembly.json"
         manifest.write_text(json.dumps({"schema": "rigfit.assembly.v1"}), encoding="utf-8")
@@ -319,7 +319,7 @@ def test_assemble_orchestration_mocked(
     assert captured_fb["n_stage5_steps"] == 130
     assert captured_fb["output_mode"] == "parts"
     assert captured_fb["part_frame"] == "world"
-    assert captured_fb["flex"] == 1.0
+    assert captured_fb["deform"] == 1.0
     assert captured_fb["parts"] == ["cape.glb", "helmet.glb"]
     assert Path(fb_path) == fb_out / "assembly.json"
     assert json.loads(fb_metrics_json)["output_mode"] == "parts"

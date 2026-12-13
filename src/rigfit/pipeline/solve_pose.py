@@ -1,7 +1,7 @@
 """Stages 3+4: Analytical 3D visual-hull -> 1 batched 48-rot GPU sweep -> Top-K yaw-twin Adam -> the candidate that fits the part's pixels and looks like the pictures there."""
 from __future__ import annotations
 
-from collections.abc import Collection
+from collections.abc import Mapping
 from dataclasses import make_dataclass, replace
 
 import numpy as np
@@ -187,8 +187,8 @@ def _solve_single_part(pid: str, pgpu: C.GpuMesh, views: dict[str, CalibratedCon
     R_w = Rm[win].cpu().numpy().astype(np.float32)
     return PartPose(pid, R_w, sc[win].cpu().numpy().astype(np.float32), tr[win].cpu().numpy().astype(np.float32), mirror, False, float(looks[win]))
 def solve_stages3_4(base_mesh: Mesh, part_meshes: dict[str, Mesh], part_gpus: dict[str, C.GpuMesh], views: dict[str, CalibratedConceptView],
-                    grounding: SceneGrounding, up: np.ndarray, fwd: np.ndarray, ren: C.NvDiffRenderer, no_stretch: Collection[str] = (), device: str = "cuda") -> tuple[dict[str, PartPose], dict[str, Mesh]]:
-    """The parts posed to the views. A part named in ``no_stretch`` keeps its proportions; any other may be sized along each of its axes on its own."""
+                    grounding: SceneGrounding, up: np.ndarray, fwd: np.ndarray, ren: C.NvDiffRenderer, affine: Mapping[str, bool], device: str = "cuda") -> tuple[dict[str, PartPose], dict[str, Mesh]]:
+    """The parts posed to the views. One whose ``affine`` is off keeps its proportions; any other may be sized along each of its axes on its own."""
     up_u, fwd_u = C.unit(up).astype(np.float32), C.unit(fwd).astype(np.float32)
     side_u = C.unit(np.cross(up_u, fwd_u)).astype(np.float32)
     B, bv = np.stack([side_u, up_u, fwd_u], axis=1).astype(np.float32), base_mesh.vertices.astype(np.float32)
@@ -218,7 +218,7 @@ def solve_stages3_4(base_mesh: Mesh, part_meshes: dict[str, Mesh], part_gpus: di
                     y0, x0, y1, x1 = inst["box_2d"]
                     bm[max(0, int(y0 * H / 1000)):min(H, int(y1 * H / 1000)), max(0, int(x0 * W / 1000)):min(W, int(x1 * W / 1000))] = True
             hull_m[vn] = excl[vn] | (occ[vn] & (pg.union_masks.get(vn, excl[vn]) | bm)) if over_map[pid] else excl[vn]
-        poses[pid] = replace(_solve_single_part(pid, gu, views, excl, hull_m, occ, base_bvh, b_min, b_max, B, mid_side, mirror, pid not in no_stretch, ren, device), split_bilateral=did_split)
+        poses[pid] = replace(_solve_single_part(pid, gu, views, excl, hull_m, occ, base_bvh, b_min, b_max, B, mid_side, mirror, affine[pid], ren, device), split_bilateral=did_split)
 
     posed_meshes: dict[str, Mesh] = {}
     for pid in grounding.part_order:
