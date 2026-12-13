@@ -53,6 +53,7 @@ def test_cli_assemble_argument_parsing(tmp_path) -> None:
     assert args.output_mode == "assembled"
     assert args.part_frame == "local"
     assert args.flex == 1.0
+    assert args.contact is False
 
     args_parts = parser.parse_args(
         [

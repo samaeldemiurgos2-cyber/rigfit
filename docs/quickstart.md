@@ -71,8 +71,11 @@ rigfit assemble my_character --out rigfit_out --output-mode both --part-frame lo
 # Optional: run Stage 6 VLM visual critic after assembly
 rigfit assemble my_character --out rigfit_out --critic
 
-# Optional: let Stage 5 reshape soft parts further (default 1.0; see below)
+# Optional: let the parts be reshaped further to match the views (default 1.0; see below)
 rigfit assemble my_character --out rigfit_out --flex 2
+
+# Optional: also run the Stage 5 contact stage (fewer mesh crossings, a looser match to the views)
+rigfit assemble my_character --out rigfit_out --contact
 
 # Inspect any GLB/OBJ mesh or a RigFit assembly.json manifest
 rigfit inspect rigfit_out/my_character/my_character_assembled.glb
@@ -99,11 +102,11 @@ Each scene writes to `<out>/<scene_name>/`:
 
 #### Deformation Budget (`--flex`)
 
-Stage 5 reshapes soft parts (robes, cloaks, scarves) only as far as needed to resolve intersections, within a budget: by default each vertex may move up to 3.8% of the base model's bounding-box diagonal (less on stiff shells). `--flex` scales that budget, the cage drift limit, and inversely the pull back to the input shape. Rigid parts are never reshaped.
+Stage 4b reshapes every part to match the concept views: soft parts (robes, cloaks, scarves) bend, rigid parts only stretch as a whole, and strain has a price. `--flex` divides that price. With `--contact`, Stage 5 also moves soft parts as far as needed to resolve intersections, within a budget: by default each vertex may move up to 3.8% of the base model's bounding-box diagonal (less on stiff shells); `--flex` scales that budget, the cage drift limit, and inversely the pull back to the input shape.
 
-- **`1.0` (default):** The balance between fit and shape fidelity used for the published benchmarks.
-- **Above 1 (e.g. `2`):** Use when an inner layer still pokes through an outer one, such as a robe collar showing through a scarf. Start with `1.5`–`2`: much higher values let shells crease visibly.
-- **Below 1 (down to `0.25`):** Keeps authored shapes closer to the input, at the cost of more remaining intersections.
+- **`1.0` (default):** The default balance between fit and shape fidelity.
+- **Above 1 (e.g. `2`):** Use for a closer match to the views, or with `--contact` when an inner layer still pokes through an outer one, such as a robe collar showing through a scarf. Start with `1.5`–`2`: much higher values let shells crease visibly.
+- **Below 1 (down to `0.25`):** Keeps authored shapes closer to the input, at the cost of a looser match.
 
 Accepted range: `0.25`–`4`. The value used is recorded as `flex` in `report.json`.
 
@@ -117,13 +120,14 @@ report = assemble_scene(
     out_dir="rigfit_out/my_character",
     output_mode="both",   # "assembled" | "parts" | "both"
     part_frame="local",   # "local" | "world"
-    flex=1.0,             # Stage 5 deformation budget, 0.25-4
+    flex=1.0,             # how freely parts are reshaped, 0.25-4
+    contact=False,        # also run the Stage 5 contact stage
     run_critic=False,
     device="cuda",
 )
 print("GLB:", report["glb"])
 print("Manifest:", report["assembly_manifest"])
-print("Crossings:", report["crossings_before"], "->", report["crossings_after"])
+print("Crossings:", report["crossings_before"], "->", report["crossings_after"])  # counted by the contact stage; -1 without it
 
 # Reconstruct a separated export back into one world-space Asset (CPU-only)
 asset, manifest = load_separated_assembly(report["assembly_manifest"])

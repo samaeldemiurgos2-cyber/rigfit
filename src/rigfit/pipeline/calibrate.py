@@ -18,6 +18,12 @@ CalibratedConceptView = make_dataclass(
     namespace={"warp_mask_to_base": lambda self, mask: np.asarray(mask, dtype=bool).copy()},
 )
 
+def see_base(base_gpu: C.GpuMesh, cams: list[C.OrthoCamera], ren: C.NvDiffRenderer) -> list[dict]:
+    """Per camera, the base as it sees it: a view's base_rgb, base_alpha and base_depth."""
+    col, alp, dep = ren.render_views_vcol(base_gpu.verts_full, base_gpu.faces_full, base_gpu.vcol_full, base_gpu.norms_full, cams, resolution=cams[0].img_size, shade=True, antialias=False)
+    return [{"base_rgb": (col[i].cpu().numpy() * 255.0).clip(0, 255).astype(np.uint8), "base_alpha": (alp[i, ..., 0] > 0.5).cpu().numpy(),
+             "base_depth": torch.where(alp[i, ..., 0] > 0.5, dep[i, ..., 0], torch.full_like(dep[i, ..., 0], 1e6))} for i in range(len(cams))]
+
 def calibrate_base_to_concepts(base_gpu: C.GpuMesh, concepts: dict[str, np.ndarray], up: np.ndarray, fwd: np.ndarray,
                                ren: C.NvDiffRenderer, img_size: int = 512, device: str = "cuda") -> dict[str, CalibratedConceptView]:
     vnames = [vn for vn in C.CARDINAL_VIEWS if vn in concepts]
@@ -80,6 +86,4 @@ def calibrate_base_to_concepts(base_gpu: C.GpuMesh, concepts: dict[str, np.ndarr
         ls_f, du_f, dv_f = (log_s0 + dlog_s).cpu().numpy(), du.cpu().numpy(), (dv0 + ddv).cpu().numpy()
         cams = [C.OrthoCamera(vn, axes[vn][0], axes[vn][1], axes[vn][2], (b_mid + (0.5 * img_size / (ppm_ref * np.exp(ls_f[i]))) * (dv_f[i] * axes[vn][1] - du_f[i] * axes[vn][0])).astype(np.float32),
                               float(ppm_ref * np.exp(ls_f[i])), img_size) for i, vn in enumerate(vnames)]
-        b_col, b_alp, b_dep = ren.render_views_vcol(base_gpu.verts_full, base_gpu.faces_full, base_gpu.vcol_full, base_gpu.norms_full, cams, resolution=img_size, shade=True, antialias=False)
-        return {vn: CalibratedConceptView(vn, rgbs[i], rgb_full_t[i], fgs[i], fg_full_t[i], sdfs[i], sdf_full_t[i], cams[i], (b_col[i].cpu().numpy() * 255.0).clip(0, 255).astype(np.uint8),
-                                          (b_alp[i, ..., 0] > 0.5).cpu().numpy(), torch.where(b_alp[i, ..., 0] > 0.5, b_dep[i, ..., 0], torch.full_like(b_dep[i, ..., 0], 1e6))) for i, vn in enumerate(vnames)}
+        return {vn: CalibratedConceptView(vn, rgbs[i], rgb_full_t[i], fgs[i], fg_full_t[i], sdfs[i], sdf_full_t[i], cams[i], **seen) for i, (vn, seen) in enumerate(zip(vnames, see_base(base_gpu, cams, ren)))}

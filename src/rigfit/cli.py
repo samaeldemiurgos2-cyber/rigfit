@@ -30,15 +30,14 @@ def _cmd_assemble(args: argparse.Namespace) -> int:
                 output_mode=args.output_mode,
                 part_frame=args.part_frame,
                 flex=args.flex,
+                contact=args.contact,
             )
         )
 
     print("\n==================== RIGFIT SUMMARY ====================")
     for res in results:
-        print(
-            f"  {res['pair']:30s} | cross: {res['crossings_before']:6d} -> {res['crossings_after']:5d} "
-            f"| mode: {res.get('output_mode', 'assembled'):9s} | time: {res['total_s']:5.1f}s"
-        )
+        cross = f"cross: {res['crossings_before']:6d} -> {res['crossings_after']:5d} | " if args.contact else ""
+        print(f"  {res['pair']:30s} | {cross}mode: {res.get('output_mode', 'assembled'):9s} | time: {res['total_s']:5.1f}s")
     return 0
 
 
@@ -163,10 +162,19 @@ def build_parser() -> argparse.ArgumentParser:
         default=DEFAULT_FLEX,
         metavar="X",
         help=(
-            "How far Stage 5 may reshape soft parts to resolve intersections, as a multiple of the "
-            f"default budget ({FLEX_MIN:g}-{FLEX_MAX:g}, default {DEFAULT_FLEX:g}). Raise it (e.g. 2) "
-            "when an inner layer still pokes through an outer one; lower it to keep shapes closer "
-            "to the input. Rigid parts are never reshaped."
+            "How freely the parts may be reshaped to match the concept views, as a multiple of the "
+            f"default ({FLEX_MIN:g}-{FLEX_MAX:g}, default {DEFAULT_FLEX:g}): strain costs that many times less "
+            "(soft parts bend, rigid parts only stretch as a whole), and with --contact Stage 5 may move "
+            "soft parts that many times farther. Raise it (e.g. 2) for a closer match; lower it to keep "
+            "shapes closer to the input."
+        ),
+    )
+    p_asm.add_argument(
+        "--contact",
+        action="store_true",
+        help=(
+            "Also run the crossing-gated contact stage (Stage 5) after the parts are reshaped: "
+            "fewer mesh crossings, a looser match to the concept views (off by default)."
         ),
     )
     p_asm.add_argument(

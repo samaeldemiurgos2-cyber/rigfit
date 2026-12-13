@@ -32,6 +32,9 @@ Segments each part across concept views (VLM semantic grounding + local SAM 2 ma
 - **Geometry class:** `rigid` vs. `draped_shell` (hollow open shells that wrap around the base).
 - **Attachment topology:** `detached_floating`, `socket_cantilever`, `surface_contact`, or `enclosing_wrap`.
 
+### Stage 2b — Cameras Aimed at the Base (`reshape.py`)
+Moves each concept view's camera, and brings all of them to one size, to where the bare base covers the pixels the view's label map gives the base and none of the background. Where a view shows a part the base cannot be seen, so those pixels do not count. The later stages read the parts' pixels through these cameras.
+
 ### Stage 3 — Dense DINOv2 Correspondences & Ortho PnP (`dino.py`, `pnp_init.py`)
 Renders each unplaced 3D part from a uniform multi-view spherical grid, extracts dense DINOv2 patch descriptors, matches them against the grounded concept regions, and solves closed-form orthographic PnP + RANSAC to recover global 3D orientation (`SO(3)`) and scale without getting trapped in local rotational minima.
 
@@ -41,12 +44,21 @@ Jointly refines all part transforms via differentiable silhouette, depth, and la
 - Bounded anisotropic scaling on hollow draped shells.
 - Deterministic Quality Gate checking tube-limb alignment and silhouette IoU, with automatic exclusion re-seeding and best-iterate rollback.
 
+### Stage 4b — Reshape to the Concept Views (`reshape.py`)
+Moves, turns, grows and reshapes the posed parts until the scene, rendered through the calibrated cameras, shows what the concept views' label maps show. All parts are solved at once by gradient descent on antialiased label renders:
+- **Rigid parts:** Stretch as a whole (one symmetric strain per part), so what is straight stays straight; they may be mounted into the base.
+- **Soft parts:** Bend through one cubic B-spline lattice per part and stay outside the base.
+- **Price of strain (`--flex`):** Stretching, shearing and bending cost in proportion to the squared strain; `--flex` divides the price.
+
 ### Stage 5 — Rigid-Preserving Contact Fitting & Export (`deform.py`, `export.py`, `vol_cage.py`, `warp_bvh.py`, `crossings.py`)
-Resolves mesh-to-mesh intersections without crushing hard-surface geometry:
+The contact fitting runs only with `--contact`, between Stage 4b and Stage 5b. It resolves mesh-to-mesh intersections without crushing hard-surface geometry:
 - **Rigid parts:** Preserves exact rigid shape via symmetric `Sim(3)` micro-clearance against Warp GPU BVH signed distances.
 - **Hollow draped shells:** Adapts only colliding regions via a rest-anchored volumetric B-spline cage (`vol_cage.py`) followed by localized C++ `ipctk` exact edge/triangle crossing polish (`crossings.py`).
 - **Deformation budget (`flex.py`, `--flex`, default 1.0, range 0.25–4):** Scales the shells' per-vertex displacement cap (3.8% of the base bounding-box diagonal at 1.0, down to 1.6% on stiff shells) and cage drift limit, and divides the rest-anchor weight by the same factor. Rigid parts are unaffected.
 - **Export (`export.py`, pure-Python CPU-safe):** Denormalizes every fitted part back to world space and writes either a single Khronos-validated modular `.glb` (`--output-mode assembled`), separated `base.glb` + `parts/<name>.glb` files with a glTF 2.0 `SE(3)` placement manifest `assembly.json` (`--output-mode parts`, supporting `--part-frame local|world`), or both (`--output-mode both`), preserving the original base skeleton, inverse-bind matrices, animations, and PBR materials.
+
+### Stage 5b — Layer Order (`reshape.py`)
+Puts stacked layers in the order the concept views show. Along every camera ray, the soft surfaces lying on the part a view shows there, or with it on the ground (the base and the rigid parts), are sorted a small margin apart, and the part shown comes to the front. Only soft parts move. They stay out of the ground, except under a rigid part that a view shows lying on the ground closer than that margin: there they go under the rigid part.
 
 ### Optional Stage 6 — VLM Visual Critic (`critic.py`)
 Enabled with `--critic`: renders the assembled turnaround and inspects per-part chirality and orientation, triggering targeted re-solve passes only when a repair strictly improves the critique score.
