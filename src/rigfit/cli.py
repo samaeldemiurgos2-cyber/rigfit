@@ -226,7 +226,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--gemini-model",
         metavar="MODEL",
         help=(
-            "Which Gemini model finds the parts in the pictures (default: gemini-4-neon if GEMINI_API_KEY is set, else 'none'). "
+            "Which Gemini model finds the parts in the pictures (default: gemini-3.8-flash if GEMINI_API_KEY is set, else 'none'). "
             "'none' finds them by what they look like, on this machine: free and private, but clearly worse. docs/quickstart.md ranks the models."
         ),
     )

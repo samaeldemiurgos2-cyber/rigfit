@@ -2,7 +2,7 @@
 
     warp: model            # where the pictures show the base with other proportions: change the model, the image, or none
     contact: false
-    gemini_model: null     # gemini-4-neon if there is a key for it; another model's name; or none
+    gemini_model: null     # gemini-3.8-flash if there is a key for it; another model's name; or none
     output_mode: assembled
     part_frame: local
     parts:

@@ -37,7 +37,7 @@ def _detect_points_are_yx(raw: dict) -> bool:
                     for a, b in (p for p in (inst.get("pos_points") or []) if len(p) == 2):
                         xy, yx = xy + int(x0 - 25 <= a <= x1 + 25 and y0 - 25 <= b <= y1 + 25), yx + int(y0 - 25 <= a <= y1 + 25 and x0 - 25 <= b <= x1 + 25)
     return yx > xy
-GEMINI = "gemini-4-neon"  # the best of those tried: docs/quickstart.md
+GEMINI = "gemini-3.8-flash"  # nearly the best of those tried, and the cheapest: docs/quickstart.md
 def _gemini_key() -> str | None:
     return os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
 def _as_lists(raw: dict) -> dict:

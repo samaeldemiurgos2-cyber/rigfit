@@ -35,7 +35,7 @@ def assemble_scene(scene_dir: str | Path, out_dir: str | Path, *, ren: C.NvDiffR
     value for all parts, or a mapping from part names (file stems in ``parts_raw``). With both at 0 a part
     is only moved, turned and sized as a whole. Where the pictures show the base with other proportions than
     it has, ``warp`` says what gives way: the base ``model`` (the default), the ``image``, or ``none``. ``gemini_model`` is
-    asked where the pictures show the parts: None is the best known if there is a key for it, "none" does without.
+    asked where the pictures show the parts: None is the default model if there is a key for it, "none" does without.
     """
     if warp not in WARPS:
         raise ValueError(f"warp must be one of {WARPS}, got {warp!r}")

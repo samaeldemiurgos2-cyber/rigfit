@@ -87,7 +87,7 @@ rigfit assemble my_character --out rigfit_out --contact
 rigfit assemble my_character --out rigfit_out --warp image
 
 # Optional: another Gemini model (see below), or none at all
-rigfit assemble my_character --out rigfit_out --gemini-model gemini-3.8-flash
+rigfit assemble my_character --out rigfit_out --gemini-model gemini-4-neon
 rigfit assemble my_character --out rigfit_out --gemini-model none
 
 # Optional: take the settings from a file (see below)
@@ -105,7 +105,7 @@ On the command line settings are grouped by what they do; in a YAML (or JSON) fi
 ```yaml
 warp: model              # what gives way where the views show other proportions: model, image, none
 contact: false
-gemini_model: null       # gemini-4-neon if GEMINI_API_KEY is set, else none; or a model's name; or none
+gemini_model: null       # gemini-3.8-flash if GEMINI_API_KEY is set, else none; or a model's name; or none
 output_mode: assembled   # assembled, parts, both
 part_frame: local        # local, world
 parts:
@@ -121,15 +121,15 @@ Any Gemini model that takes pictures can be named with `--gemini-model`. These w
 
 | Rank | Model | Box match |
 |---|---|---|
-| 1 | `gemini-4-neon` (default) | 0.89 |
+| 1 | `gemini-4-neon` | 0.89 |
 | 2 | `gemini-4-carbon` | 0.88 |
-| 3 | `gemini-3.8-flash` | 0.88 |
+| 3 | `gemini-3.8-flash` (default) | 0.88 |
 | 4 | `gemini-3.1-pro-preview` | 0.86 |
 | 5 | `gemini-4-hydrogen` | 0.84 |
 
 Box match: how well its boxes overlap the true extent of the parts (IoU, mean over the ten scenes all of them answered). The first three are close enough that their order may change from run to run; `gemini-3.8-flash` was the cheapest of the five.
 
-What the masks made from it are worth, compared with our best ones (IoU per part, mean over eleven scenes with 43 parts):
+What the masks made from it are worth, compared with our best ones (IoU per part, mean over eleven scenes with 43 parts; the SAM 3.1 row was measured with `gemini-4-neon`):
 
 | | Match | Parts not found |
 |---|---|---|
