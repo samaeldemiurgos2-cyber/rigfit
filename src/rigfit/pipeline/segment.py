@@ -73,9 +73,9 @@ def _ask_fal(pictures: Mapping[str, np.ndarray], regions: Sequence[Region], key:
     def ask(region: Region) -> list[tuple[np.ndarray, float]]:
         h, w = pictures[region.view].shape[:2]
         x0, y0, x1, y1 = region.box
-        answer = _post("https://fal.run/fal-ai/sam-3-1/image", key, {
+        answer = post_json("https://fal.run/fal-ai/sam-3-1/image", {"Authorization": f"Key {key}"}, {
             "image_url": sent[region.view], "prompt": region.text, "apply_mask": False, "return_multiple_masks": True, "max_masks": 4, "include_scores": True, "sync_mode": True,
-            "box_prompts": [{"x_min": round(x0 * w), "y_min": round(y0 * h), "x_max": round(x1 * w), "y_max": round(y1 * h)}]})
+            "box_prompts": [{"x_min": round(x0 * w), "y_min": round(y0 * h), "x_max": round(x1 * w), "y_max": round(y1 * h)}]}, "hosted SAM 3.1")
         masks = [np.asarray(Image.open(io.BytesIO(urllib.request.urlopen(m["url"], timeout=60).read())).convert("L").resize((w, h), Image.Resampling.NEAREST)) > 127 for m in answer["masks"]]
         return list(zip(masks, answer.get("scores") or [1.0] * len(masks)))
 
@@ -83,18 +83,19 @@ def _ask_fal(pictures: Mapping[str, np.ndarray], regions: Sequence[Region], key:
         return list(pool.map(ask, regions))
 
 
-def _post(url: str, key: str, body: dict) -> dict:
-    request = urllib.request.Request(url, json.dumps(body).encode(), {"Authorization": f"Key {key}", "Content-Type": "application/json"})
+def post_json(url: str, headers: dict, body: dict, who: str) -> dict:
+    """The service's answer; asked again where it is busy or cannot be reached for a moment."""
+    request = urllib.request.Request(url, json.dumps(body).encode(), {**headers, "Content-Type": "application/json"})
     for wait in (2, 4, 8, None):
         try:
-            with urllib.request.urlopen(request, timeout=180) as response:
+            with urllib.request.urlopen(request, timeout=300) as response:
                 return json.loads(response.read())
         except urllib.error.HTTPError as exc:
             if wait is None or (exc.code < 500 and exc.code != 429):  # a refusal stays one
-                raise RuntimeError(f"hosted SAM 3.1: HTTP {exc.code} {exc.read()[:300]!r}") from exc
+                raise RuntimeError(f"{who}: HTTP {exc.code} {exc.read()[:300]!r}") from exc
         except OSError as exc:
             if wait is None:
-                raise RuntimeError(f"hosted SAM 3.1 cannot be reached: {exc}") from exc
+                raise RuntimeError(f"{who} cannot be reached: {exc}") from exc
         time.sleep(wait)
     raise AssertionError
 

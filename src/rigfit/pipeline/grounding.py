@@ -5,7 +5,6 @@ import base64
 import io
 import json
 import os
-import urllib.request
 from dataclasses import field, make_dataclass
 from pathlib import Path
 
@@ -16,6 +15,7 @@ from rigfit.core.types import Mesh
 from rigfit.pipeline import common as C
 from rigfit.pipeline import segment as S
 from rigfit.pipeline.calibrate import CalibratedConceptView, square
+from rigfit.pipeline.segment import post_json
 
 PartGrounding = make_dataclass("PartGrounding", ["name", "part_id", "sam_prompt", "instance_count", "layer_over", "boxes_raw",
                                                  ("instance_masks", dict, field(default_factory=dict)), ("union_masks", dict, field(default_factory=dict))])
@@ -35,19 +35,45 @@ def _detect_points_are_yx(raw: dict) -> bool:
                     for a, b in (p for p in (inst.get("pos_points") or []) if len(p) == 2):
                         xy, yx = xy + int(x0 - 25 <= a <= x1 + 25 and y0 - 25 <= b <= y1 + 25), yx + int(y0 - 25 <= a <= y1 + 25 and x0 - 25 <= b <= x1 + 25)
     return yx > xy
-def _call_gemini_rest(views: dict[str, CalibratedConceptView], part_names: list[str], model: str) -> dict:
+GEMINI = "gemini-4-neon"
+_ASK = """Find every part in the pictures of the subject. Answer with JSON: {"parts": {"PART_1": {...}, ...}}, for each part
+- "sam_prompt": a few words that describe this part and nothing else, by its colour, material and form as the subject's pictures show it
+- "instance_count": 2 if the model is one of a left and right pair (one boot) and the subject wears or has both, otherwise 1
+- "layer_over": the parts (as "PART_2") that this one lies on top of
+- "views": for each of VIEWS a list with one entry for every instance that can be seen, empty if none can:
+  "box_2d": [ymin, xmin, ymax, xmax] tightly around everything that can be seen of it,
+  "pos_points": three points [y, x] on it, "neg_points": two points [y, x] close to it but not on it
+All coordinates are from 0 to 1000 in the picture they are for."""
+def _part_picture(part: C.GpuMesh, ren: C.NvDiffRenderer, size: int = 320) -> np.ndarray:
+    """The part as given, from four sides, next to one another."""
+    v = part.verts_full.detach().cpu().numpy()
+    lo, hi = v.min(0), v.max(0)
+    cams = []
+    for eye in ((0.0, -1.0, 0.0), (0.65, -0.7, 0.3), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0)):
+        ray = -C.unit(np.array(eye))
+        right = C.unit(np.cross(ray, [0.0, 0.0, 1.0]))
+        cams.append(C.OrthoCamera("part", right, np.cross(right, ray), ray, 0.5 * (lo + hi), size / float(np.linalg.norm(hi - lo)), size))
+    shown = ren.render_views_vcol(part.verts_full, part.faces_full, part.vcol_full, part.norms_full, cams, resolution=size, shade=True, antialias=True, bg_color=0.94)[0]
+    return np.concatenate((shown.cpu().numpy() * 255.0).clip(0, 255).astype(np.uint8), 1)
+def _call_gemini(views: dict[str, CalibratedConceptView], concepts: dict[str, np.ndarray], parts: list[C.GpuMesh], ren: C.NvDiffRenderer, model: str) -> dict:
+    """Where the pictures show each part, what it looks like there, and what it lies over: asked with pictures of the parts and of the bare base, not with their names."""
     if not (api_key := os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")):
         raise RuntimeError("No cached stage2_gemini_raw.json and GEMINI_API_KEY is unset")
-    vnames, req_parts = [v for v in C.CARDINAL_VIEWS if v in views], []
+    def png(picture: np.ndarray) -> dict:
+        Image.fromarray(picture).save(buf := io.BytesIO(), format="PNG")
+        return {"inline_data": {"mime_type": "image/png", "data": base64.b64encode(buf.getvalue()).decode()}}
+    vnames, said = [v for v in C.CARDINAL_VIEWS if v in views], []
     for vn in vnames:
-        buf = io.BytesIO()
-        Image.fromarray(views[vn].rgb).save(buf, format="PNG")
-        req_parts.extend([{"text": f"View: {vn}"}, {"inline_data": {"mime_type": "image/png", "data": base64.b64encode(buf.getvalue()).decode()}}])
-    p_list = "\n".join(f"- PART_{i+1}: {n}" for i, n in enumerate(part_names))
-    req_parts.append({"text": f"Locate each part across ({', '.join(vnames)}):\n{p_list}\nReturn JSON with parts->PART_i->(sam_prompt, instance_count, layer_over, views->vn->[{{side, box_2d:[ymin,xmin,ymax,xmax], pos_points:[[x,y]], neg_points:[[x,y]]}}]) in 0..1000."})
-    body = json.dumps({"contents": [{"parts": req_parts}], "generationConfig": {"responseMimeType": "application/json", "temperature": 0.0}}).encode()
-    with urllib.request.urlopen(urllib.request.Request(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}", data=body, headers={"Content-Type": "application/json"}), timeout=120) as resp:
-        return json.loads(json.loads(resp.read().decode("utf-8"))["candidates"][0]["content"]["parts"][0]["text"])
+        said += [{"text": f"The complete subject, {vn}:"}, png(square(concepts[vn]))]
+    for vn in vnames:
+        said += [{"text": f"Its bare base, {vn}; what the base already has is not a part:"}, png(views[vn].base_rgb)]
+    for i, part in enumerate(parts, 1):
+        said += [{"text": f"The loose part PART_{i} from four sides, not placed or turned as on the subject:"}, png(_part_picture(part, ren))]
+    said.append({"text": _ASK.replace("VIEWS", ", ".join(vnames))})
+    answer = post_json(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent", {"x-goog-api-key": api_key},
+                       {"contents": [{"parts": said}], "generationConfig": {"responseMimeType": "application/json", "temperature": 0.0}}, f"Gemini ({model})")
+    return json.loads("".join(p.get("text", "") for p in answer["candidates"][0]["content"]["parts"]))
+EITHER = 255  # the label of a pixel that the masks of more than one part claim: which of them shows there is decided once the parts are placed (reshape.py, decide_labels())
 def _regions(raw_p: dict, vnames: list[str], pts_yx: bool) -> list[tuple[int, S.Region]]:
     """Every place the VLM found a part in: the part's number, and what to ask for its mask."""
     def point(p: list[float]) -> tuple[float, float]:
@@ -60,8 +86,8 @@ def _regions(raw_p: dict, vnames: list[str], pts_yx: bool) -> list[tuple[int, S.
                 if x1 > x0 and y1 > y0:
                     out.append((i, S.Region(vn, pr["sam_prompt"], (x0, y0, x1, y1), tuple(point(p) for p in inst.get("pos_points") or []), tuple(point(p) for p in inst.get("neg_points") or []))))
     return out
-def ground_parts_in_concepts(views: dict[str, CalibratedConceptView], concepts: dict[str, np.ndarray], part_meshes: dict[str, Mesh], cache_dir: Path | None = None,
-                             gemini_model: str = "gemini-2.5-flash", device: str = "cuda") -> SceneGrounding:
+def ground_parts_in_concepts(views: dict[str, CalibratedConceptView], concepts: dict[str, np.ndarray], part_meshes: dict[str, Mesh], part_gpus: dict[str, C.GpuMesh], ren: C.NvDiffRenderer, cache_dir: Path | None = None,
+                             gemini_model: str = GEMINI, device: str = "cuda") -> SceneGrounding:
     part_order, vnames = sorted(part_meshes.keys()), [v for v in C.CARDINAL_VIEWS if v in views]
     sz = views[vnames[0]].rgb.shape[0]
     gp, mp, rp = ((cache_dir / f) if cache_dir else None for f in ("stage2_grounding.json", "stage2_masks.npz", "stage2_gemini_raw.json"))
@@ -74,7 +100,7 @@ def ground_parts_in_concepts(views: dict[str, CalibratedConceptView], concepts: 
             um = {vn: (_rsz(npz[f"union__{pid}__{vn}"], sz) if f"union__{pid}__{vn}" in npz else (np.logical_or.reduce(im[vn]) if im[vn] else np.zeros((sz, sz), bool))) for vn in vnames}
             parts_out[pid] = PartGrounding(pid, pd["part_id"], pd.get("sam_prompt", pid), int(pd.get("instance_count", 1)), list(pd.get("layer_over", [])), pd.get("boxes_raw", {}), im, um)
         return SceneGrounding(parts_out, part_order, lmaps, [(a, b) for a, b in meta.get("layer_edges", [])], raw_gemini_json=meta.get("raw_gemini_json", {}))
-    raw = json.loads(rp.read_text(encoding="utf-8")) if (rp and rp.exists()) else _call_gemini_rest(views, part_order, gemini_model)
+    raw = json.loads(rp.read_text(encoding="utf-8")) if (rp and rp.exists()) else _call_gemini(views, concepts, [part_gpus[p] for p in part_order], ren, gemini_model)
     if rp and not rp.exists():
         rp.parent.mkdir(parents=True, exist_ok=True)
         rp.write_text(json.dumps(raw, indent=2), encoding="utf-8")
@@ -88,9 +114,9 @@ def ground_parts_in_concepts(views: dict[str, CalibratedConceptView], concepts: 
     regions = _regions({i: {**pmeta[p], "views": pmeta[p]["boxes_raw"]} for i, p in enumerate(part_order, 1)}, vnames, pts_yx)
     masks, masks_by = S.segment({vn: square(concepts[vn]) for vn in vnames}, [r for _, r in regions], device)
     lmaps, all_inst = {vn: np.zeros((sz, sz), np.int32) for vn in vnames}, {p: {vn: [] for vn in vnames} for p in part_order}
-    for (i, r), m in sorted(zip(regions, masks), key=lambda found: -found[1].mean()):  # a small mask inside a large one lies on it
+    for (i, r), m in zip(regions, masks):
         m = (np.asarray(Image.fromarray(m.astype(np.uint8) * 255).resize((sz, sz), Image.Resampling.BOX)) > 127) & views[r.view].fg
-        lmaps[r.view][m] = i
+        lmaps[r.view][m] = np.where(np.isin(lmaps[r.view][m], (0, i)), i, EITHER)
         all_inst[part_order[i - 1]][r.view].append(m)
     parts_out = {p: PartGrounding(p, pmeta[p]["part_id"], pmeta[p]["sam_prompt"], pmeta[p]["instance_count"], pmeta[p]["layer_over"], pmeta[p]["boxes_raw"], all_inst[p],
                                   {vn: (np.logical_or.reduce(all_inst[p][vn]) if all_inst[p][vn] else np.zeros((sz, sz), bool)) for vn in vnames}) for p in part_order}

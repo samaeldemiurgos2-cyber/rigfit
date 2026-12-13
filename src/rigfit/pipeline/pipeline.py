@@ -16,15 +16,15 @@ from rigfit.pipeline.deform import deform_contact_parts
 from rigfit.pipeline.freedom import affine as affine_setting
 from rigfit.pipeline.freedom import deform as deform_setting
 from rigfit.pipeline.freedom import per_part
-from rigfit.pipeline.grounding import ground_parts_in_concepts
-from rigfit.pipeline.reshape import aim_views, reshape_parts, stack_parts
+from rigfit.pipeline.grounding import GEMINI, ground_parts_in_concepts
+from rigfit.pipeline.reshape import aim_views, decide_labels, reshape_parts, stack_parts
 from rigfit.pipeline.solve_pose import solve_stages3_4, twin_name
 from rigfit.pipeline.warp import needed, stretch_asset, stretch_pictures
 
 
 def assemble_scene(scene_dir: str | Path, out_dir: str | Path, *, ren: C.NvDiffRenderer | None = None, device: str = "cuda",
                    output_mode: str = "assembled", part_frame: str = "local", affine: bool | Mapping[str, bool] = True, deform: float | Mapping[str, float] = 1.0,
-                   img_size: int = 512, gemini_model: str = "gemini-2.5-flash", cache_dir: str | Path | None = None, contact: bool = False, warp: str = "model", **_: object) -> dict:
+                   img_size: int = 512, gemini_model: str = GEMINI, cache_dir: str | Path | None = None, contact: bool = False, warp: str = "model", **_: object) -> dict:
     """Run the Nuclear Minimalist RigFit assembly pipeline.
 
     The cameras are aimed at the base by the pictures' label maps (Stage 2b). The posed parts are reshaped
@@ -52,7 +52,7 @@ def assemble_scene(scene_dir: str | Path, out_dir: str | Path, *, ren: C.NvDiffR
     t0 = time.perf_counter()
     views = calibrate_base_to_concepts(base_gpu, concepts, up_v, fwd_v, ren, img_size=img_size, device=device)
     t_s1, t0 = time.perf_counter() - t0, time.perf_counter()
-    grounding = ground_parts_in_concepts(views, concepts, parts_raw, cache_dir=Path(cache_dir) if cache_dir is not None else (odir / "cache"), gemini_model=gemini_model, device=device)
+    grounding = ground_parts_in_concepts(views, concepts, parts_raw, part_gpus, ren, cache_dir=Path(cache_dir) if cache_dir is not None else (odir / "cache"), gemini_model=gemini_model, device=device)
     t_s2, t0 = time.perf_counter() - t0, time.perf_counter()
     views, aimed = aim_views(base_gpu, views, grounding, ren, device=device)
     axes, changed = np.stack([C.unit(np.cross(up_v, fwd_v)), C.unit(up_v), C.unit(fwd_v)], 1), None
@@ -71,6 +71,7 @@ def assemble_scene(scene_dir: str | Path, out_dir: str | Path, *, ren: C.NvDiffR
             views, aimed = aim_views(base_gpu, views, grounding, ren, device=device)
     t_s2b, t0 = time.perf_counter() - t0, time.perf_counter()
     poses, posed_norm = solve_stages3_4(base_norm, parts_raw, part_gpus, views, grounding, up_v, fwd_v, ren, affine, device=device)
+    grounding = decide_labels(posed_norm, views, grounding, ren.ctx, device=device)
     t_s34, t0, side_u = time.perf_counter() - t0, time.perf_counter(), C.unit(np.cross(up_v, fwd_v))
     posed_norm, reshaped = reshape_parts(base_norm, base_gpu, posed_norm, poses, views, grounding, side_u.astype(np.float32), ren.ctx, affine, deform, device=device)
     t_s4b, t0, stage5 = time.perf_counter() - t0, time.perf_counter(), {}

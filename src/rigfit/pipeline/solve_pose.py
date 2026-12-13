@@ -12,7 +12,7 @@ from rigfit.core.types import Mesh
 from rigfit.pipeline import common as C
 from rigfit.pipeline.calibrate import CalibratedConceptView
 from rigfit.pipeline.features import resemblance
-from rigfit.pipeline.grounding import SceneGrounding
+from rigfit.pipeline.grounding import EITHER, SceneGrounding
 from rigfit.pipeline.warp_bvh import WarpMeshBVH, warp_sdf
 
 PartPose = make_dataclass("PartPose", ["name", "rotation", "scale", "translation", ("mirror_pair", bool, False), ("split_bilateral", bool, False), ("score", float, 0.0)])
@@ -210,6 +210,7 @@ def solve_stages3_4(base_mesh: Mesh, part_meshes: dict[str, Mesh], part_gpus: di
         excl = {vn: ((grounding.label_maps[vn] == p_idx) if vn in grounding.label_maps else pg.union_masks.get(vn, np.zeros_like(views[vn].fg))) for vn in vnames}
         occ = {vn: (np.logical_or.reduce([grounding.parts[q].union_masks[vn] for q in over_map[pid] if vn in grounding.parts[q].union_masks])
                     if any(vn in grounding.parts[q].union_masks for q in over_map[pid]) else np.zeros_like(views[vn].fg)) for vn in vnames}
+        occ = {vn: occ[vn] | ((grounding.label_maps[vn] == EITHER) & pg.union_masks[vn]) if vn in grounding.label_maps else occ[vn] for vn in vnames}
         hull_m = {}
         for vn in vnames:
             H, W, bm = *views[vn].fg.shape, np.zeros(views[vn].fg.shape, dtype=bool)
@@ -217,7 +218,7 @@ def solve_stages3_4(base_mesh: Mesh, part_meshes: dict[str, Mesh], part_gpus: di
                 if "box_2d" in inst and len(inst["box_2d"]) == 4:
                     y0, x0, y1, x1 = inst["box_2d"]
                     bm[max(0, int(y0 * H / 1000)):min(H, int(y1 * H / 1000)), max(0, int(x0 * W / 1000)):min(W, int(x1 * W / 1000))] = True
-            hull_m[vn] = excl[vn] | (occ[vn] & (pg.union_masks.get(vn, excl[vn]) | bm)) if over_map[pid] else excl[vn]
+            hull_m[vn] = excl[vn] | (occ[vn] & (pg.union_masks.get(vn, excl[vn]) | bm))
         poses[pid] = replace(_solve_single_part(pid, gu, views, excl, hull_m, occ, base_bvh, b_min, b_max, B, mid_side, mirror, affine[pid], ren, device), split_bilateral=did_split)
 
     posed_meshes: dict[str, Mesh] = {}
