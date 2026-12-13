@@ -31,12 +31,10 @@ import nvdiffrast.torch as dr
 import torch
 import torch.nn.functional as F
 from scipy.interpolate import BSpline
-from scipy.ndimage import distance_transform_edt
 
 from rigfit.core.types import Mesh
 from rigfit.pipeline import common as C
 from rigfit.pipeline.calibrate import see_base
-from rigfit.pipeline.grounding import EITHER
 from rigfit.pipeline.solve_pose import twin_name
 from rigfit.pipeline.warp_bvh import WarpMeshBVH, warp_sdf
 
@@ -504,38 +502,6 @@ def aim_views(base_gpu: C.GpuMesh, views: dict, grounding, ren: C.NvDiffRenderer
 
 
 @torch.no_grad()
-def decide_labels(posed: dict[str, Mesh], views: dict, grounding, ctx, device: str = "cuda"):
-    """The grounding, every pixel that the masks of several parts claim given to one of them: to the part that is said to lie over the others, and where
-    nothing is said, to the one in front there, as placed. (Parts that lie on one another cross until they are reshaped: that does not tell which is on top.
-    Where a placed part does not reach such a pixel, it is taken to be as far as at the nearest one it reaches.)"""
-    maps, said = {}, set(grounding.layer_edges)
-    for vn, labels in grounding.label_maps.items():
-        labels, open_ = labels.copy(), labels == EITHER
-        if open_.any() and vn in views:
-            cam, far = Cameras([views[vn].cam], device), np.full((len(grounding.part_order), int(open_.sum())), np.inf)
-            for i, pid in enumerate(grounding.part_order):
-                claims = grounding.parts[pid].union_masks[vn][open_]
-                for over in grounding.part_order:
-                    if (over, pid) in said and (pid, over) not in said:
-                        claims = claims & ~grounding.parts[over].union_masks[vn][open_]
-                if not claims.any():
-                    continue
-                depth = np.full(labels.shape, np.inf)
-                for name in (pid, twin_name(pid)):
-                    if name in posed:
-                        clip, z = cam(torch.tensor(posed[name].vertices, dtype=torch.float32, device=device))
-                        faces = torch.tensor(posed[name].faces, dtype=torch.int32, device=device)
-                        rast, _ = dr.rasterize(ctx, clip, faces, resolution=list(labels.shape))
-                        depth = np.minimum(depth, torch.where(rast[0, ..., 3] > 0, dr.interpolate(z, rast, faces)[0][0, ..., 0], torch.inf).cpu().numpy())
-                if np.isfinite(depth).any():
-                    row, col = distance_transform_edt(np.isinf(depth), return_distances=False, return_indices=True)
-                    depth = depth[row, col]
-                far[i] = np.where(claims, np.minimum(depth[open_], 1e9), np.inf)
-            labels[open_] = far.argmin(0) + 1
-        maps[vn] = labels
-    return replace(grounding, label_maps=maps)
-
-
 def reshape_parts(base: Mesh, base_gpu: C.GpuMesh, posed: dict[str, Mesh], poses: dict, views: dict, grounding, side: np.ndarray, ctx, affine: Mapping[str, bool],
                   deform: Mapping[str, float], device: str = "cuda") -> tuple[dict[str, Mesh], dict]:
     """Stage 4b: the posed parts, moved and reshaped, as far as each one's affine and deform allow, to the pictures' label maps; mirrored copies stay mirror images."""

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -11,10 +10,8 @@ import pytest
 torch = pytest.importorskip("torch")
 dr = pytest.importorskip("nvdiffrast.torch")
 
-from rigfit.core.types import Mesh  # noqa: E402
 from rigfit.pipeline.common import OrthoCamera  # noqa: E402
-from rigfit.pipeline.grounding import EITHER, SceneGrounding  # noqa: E402
-from rigfit.pipeline.reshape import LAYER, MARGIN, Lattice, Part, aim, decide_labels, reshape, stack  # noqa: E402
+from rigfit.pipeline.reshape import LAYER, MARGIN, Lattice, Part, aim, reshape, stack  # noqa: E402
 
 needs_gpu = pytest.mark.skipif(not torch.cuda.is_available(), reason="the rasteriser needs CUDA")
 PIXELS = 128
@@ -148,16 +145,3 @@ def test_stack_brings_a_part_in_front_where_it_is_shown_and_under_the_rigid_part
     assert z.max() < margin  # for which it goes into the ground, by less than it is kept from what it lies on
 
 
-@needs_gpu
-def test_pixels_that_two_masks_claim_go_to_the_part_in_front() -> None:
-    near, far = _sheet((-0.2, 0.1), (-0.2, 0.2), -0.2), _sheet((-0.1, 0.2), (-0.2, 0.2), 0.2)
-    claims = {"far": _picture((1, (-0.1, 0.3), (-0.2, 0.2)))[0] == 1, "near": _picture((1, (-0.2, 0.1), (-0.2, 0.3)))[0] == 1}  # reaching a little beyond where the parts are placed
-    labels = np.where(claims["far"] & claims["near"], EITHER, claims["far"] * 1 + claims["near"] * 2)
-    grounding = SceneGrounding(parts={p: SimpleNamespace(union_masks={"front": m}) for p, m in claims.items()}, part_order=["far", "near"], label_maps={"front": labels}, layer_edges=[])
-    posed = {"far": Mesh(*far, "far"), "near": Mesh(*near, "near")}
-    decided = decide_labels(posed, {"front": SimpleNamespace(cam=CAMERA)}, grounding, dr.RasterizeCudaContext(device="cuda")).label_maps["front"]
-    assert (decided[claims["near"]] == 2).all() and (decided[claims["far"] & ~claims["near"]] == 1).all()
-    assert (grounding.label_maps["front"] == EITHER).any()  # the one given is left as it was
-    grounding.layer_edges.append(("far", "near"))  # said to lie over the other: that counts, not where it is now
-    decided = decide_labels(posed, {"front": SimpleNamespace(cam=CAMERA)}, grounding, dr.RasterizeCudaContext(device="cuda")).label_maps["front"]
-    assert (decided[claims["far"]] == 1).all()

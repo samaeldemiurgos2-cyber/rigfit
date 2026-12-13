@@ -17,7 +17,7 @@ from rigfit.pipeline.freedom import affine as affine_setting
 from rigfit.pipeline.freedom import deform as deform_setting
 from rigfit.pipeline.freedom import per_part
 from rigfit.pipeline.grounding import ground_parts_in_concepts
-from rigfit.pipeline.reshape import aim_views, decide_labels, reshape_parts, stack_parts
+from rigfit.pipeline.reshape import aim_views, reshape_parts, stack_parts
 from rigfit.pipeline.solve_pose import solve_stages3_4, twin_name
 from rigfit.pipeline.warp import needed, stretch_asset, stretch_pictures
 
@@ -72,7 +72,6 @@ def assemble_scene(scene_dir: str | Path, out_dir: str | Path, *, ren: C.NvDiffR
             views, aimed = aim_views(base_gpu, views, grounding, ren, device=device)
     t_s2b, t0 = time.perf_counter() - t0, time.perf_counter()
     poses, posed_norm = solve_stages3_4(base_norm, parts_raw, part_gpus, views, grounding, up_v, fwd_v, ren, affine, device=device)
-    grounding = decide_labels(posed_norm, views, grounding, ren.ctx, device=device)
     t_s34, t0, side_u = time.perf_counter() - t0, time.perf_counter(), C.unit(np.cross(up_v, fwd_v))
     posed_norm, reshaped = reshape_parts(base_norm, base_gpu, posed_norm, poses, views, grounding, side_u.astype(np.float32), ren.ctx, affine, deform, device=device)
     t_s4b, t0, stage5 = time.perf_counter() - t0, time.perf_counter(), {}

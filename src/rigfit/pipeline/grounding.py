@@ -16,7 +16,7 @@ from rigfit.core.types import Mesh
 from rigfit.pipeline import common as C
 from rigfit.pipeline import segment as S
 from rigfit.pipeline.calibrate import CalibratedConceptView, square
-from rigfit.pipeline.match import is_pair, label_pictures
+from rigfit.pipeline.match import is_pair, label_pictures, settle
 from rigfit.pipeline.segment import post_json
 
 PartGrounding = make_dataclass("PartGrounding", ["name", "part_id", "sam_prompt", "instance_count", "layer_over", "boxes_raw",
@@ -102,7 +102,6 @@ def _call_gemini(views: dict[str, CalibratedConceptView], concepts: dict[str, np
     for i, part in enumerate(parts, 1):
         said += [f"The loose part PART_{i} from four sides, not placed or turned as on the subject:", _part_picture(part, ren)]
     return _as_lists(_ask_gemini(model, [*said, _ASK.replace("VIEWS", ", ".join(vnames))], _answer_schema([f"PART_{i}" for i in range(1, len(parts) + 1)], vnames)))
-EITHER = 255  # the label of a pixel that the masks of more than one part claim: which of them shows there is decided once the parts are placed (reshape.py, decide_labels())
 def _regions(raw_p: dict, vnames: list[str], pts_yx: bool) -> list[tuple[int, S.Region]]:
     """Every place the VLM found a part in: the part's number, and what to ask for its mask."""
     def point(p: list[float]) -> tuple[float, float]:
@@ -162,8 +161,11 @@ def ground_parts_in_concepts(views: dict[str, CalibratedConceptView], concepts: 
         masks, masks_by = S.segment(sees, [r for _, r in regions], device)
         for (i, r), m in zip(regions, masks):
             m = (np.asarray(Image.fromarray(m.astype(np.uint8) * 255).resize((sz, sz), Image.Resampling.BOX)) > 127) & views[r.view].fg
-            lmaps[r.view][m] = np.where(np.isin(lmaps[r.view][m], (0, i)), i, EITHER)
+            lmaps[r.view][m] = i
             all_inst[part_order[i - 1]][r.view].append(m)
+        claims = {vn: np.stack([np.logical_or.reduce([np.zeros((sz, sz), bool), *all_inst[p][vn]]) for p in part_order]) for vn in vnames}
+        for vn, (several, labels) in settle({vn: views[vn] for vn in vnames}, sees, claims, [part_gpus[p] for p in part_order], ren, device).items():
+            lmaps[vn][several] = labels
     parts_out = {p: PartGrounding(p, pmeta[p]["part_id"], pmeta[p]["sam_prompt"], pmeta[p]["instance_count"], pmeta[p]["layer_over"], pmeta[p]["boxes_raw"], all_inst[p],
                                   {vn: (np.logical_or.reduce(all_inst[p][vn]) if all_inst[p][vn] else np.zeros((sz, sz), bool)) for vn in vnames}) for p in part_order}
     if gp and mp:

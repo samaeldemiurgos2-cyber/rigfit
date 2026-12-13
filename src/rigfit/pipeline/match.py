@@ -1,8 +1,8 @@
-"""Which part the pictures show where, without asking a VLM: SAM 2.1 cuts every picture into pieces, prompted by nothing
-but a grid of points, and each piece goes to the 3D model, a part or the bare base, whose renderings look most like it.
+"""Which part the pictures show where, told by what the parts look like: by their DINOv2 patch features and their colour.
 
-What something looks like is told by its DINOv2 patch features and its colour. It costs nothing and sends nothing anywhere, but
-it takes a part for the base where the two look alike (armour shaped like the head under it): see docs/quickstart.md.
+Where the masks of several parts overlap, this settles whose a pixel is. And it can do without a VLM altogether: SAM 2.1 cuts every
+picture into pieces, prompted by nothing but a grid of points, and each piece goes to the 3D model, a part or the bare base, whose
+renderings look most like it. That costs nothing and sends nothing anywhere, but it takes a part for the base where the two look alike (armour shaped like the head under it): see docs/quickstart.md.
 """
 
 from __future__ import annotations
@@ -31,6 +31,17 @@ def label_pictures(views: Mapping, pictures: Mapping[str, np.ndarray], base: C.G
         for piece in sorted(cut[vn], key=lambda m: -int(m.sum())):  # every pixel goes with the smallest piece it is in
             labels[piece] = alike[:, piece].mean(1).argmax()
         out[vn] = labels.cpu().numpy().astype(np.int32)
+    return out
+
+
+def settle(views: Mapping, pictures: Mapping[str, np.ndarray], claims: Mapping[str, np.ndarray], parts: Sequence[C.GpuMesh], ren: C.NvDiffRenderer, device: str = "cuda") -> dict[str, tuple[np.ndarray, np.ndarray]]:
+    """Where the masks of several parts (``claims``, per view (K, H, W)) overlap, and which part each pixel there goes to, counted from 1: of those whose masks claim it, the one it looks most like."""
+    several = {vn: c.sum(0) > 1 for vn, c in claims.items() if (c.sum(0) > 1).any()}
+    known = [_looks(m, ren) for m in parts] if several else []
+    out = {}
+    for vn, there in several.items():
+        alike = _alike(pictures[vn], views[vn].fg, known, device).masked_fill(~torch.tensor(claims[vn], device=device), -torch.inf)
+        out[vn] = there, alike.argmax(0).cpu().numpy()[there] + 1
     return out
 
 
