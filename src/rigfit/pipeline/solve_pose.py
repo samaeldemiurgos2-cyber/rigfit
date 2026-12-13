@@ -28,6 +28,13 @@ def _rotation_bank_48(B: np.ndarray | None = None, sym_ax: int = 1) -> np.ndarra
     side_u, c24 = Bf[:, 0], [(Bf @ R).astype(np.float32) for R in C.generate_24_cube_rotations()]
     sym_c = [R for R in c24 if abs(float(np.dot(R[:, sym_ax], side_u))) > 0.9]
     return np.stack((c24 + [(_axis_rot(side_u, a) @ R).astype(np.float32) for R in sym_c for a in (np.pi / 8.0, np.pi / 4.0, 3.0 * np.pi / 8.0)])[:48], 0)
+def _ways_round(R: torch.Tensor, scale: torch.Tensor, shift: torch.Tensor, middle: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+    """K poses of a part (x -> (x * scale) @ R.T + shift), each as it is and turned half round about each of the part's own axes through `middle`, the
+    middle of its box: (4K, 3, 3) rotations and (4K, 3) shifts, the four ways of a pose next to one another. All four fill the same box."""
+    ways = R.new_tensor([[1.0, 1.0, 1.0], [1.0, -1.0, -1.0], [-1.0, 1.0, -1.0], [-1.0, -1.0, 1.0]])  # each turn, as the diagonal of its matrix
+    turned = R[:, None] * ways[None, :, None]
+    back = (((middle * scale)[:, None] * (ways - 1.0))[:, :, None] @ turned.transpose(2, 3))[:, :, 0]  # puts the middle of the box back where it was
+    return turned.flatten(0, 1), (shift[:, None] + back).flatten(0, 1)
 def _col_err(col: torch.Tensor, tgt: torch.Tensor) -> torch.Tensor:
     return (col - tgt).abs().mean(-1) + 0.85 * ((col - col.mean(-1, keepdim=True)) - (tgt - tgt.mean(-1, keepdim=True))).abs().mean(-1)
 def _rsz_2d(xs: list[torch.Tensor], res: int, mode: str = "nearest") -> torch.Tensor:
@@ -133,14 +140,14 @@ def _solve_single_part(pid: str, pgpu: C.GpuMesh, views: dict[str, CalibratedCon
     log_s, trans = torch.tensor(np.log(np.clip(s_c, 1e-3, 1e3)), device=device, dtype=torch.float32, requires_grad=True), torch.tensor(t_c, device=device, requires_grad=True)
     opt, n_st, best_per, best_st = torch.optim.Adam([d_aa, log_s, trans] + ([aniso] if soft else []), lr=0.012), 60, torch.full((K,), 1e9, device=device), [t.detach().clone() for t in (d_aa, log_s, aniso, trans)]
     w_ctr = (40.0 if not constr[0] else 6.0) if use_sym else 0.0
-    def _eval(da: torch.Tensor, ls: torch.Tensor, an: torch.Tensor, tr: torch.Tensor):
-        Rm, sc = C.rodrigues_t(da, max_rad=0.65) @ R_base, torch.exp(ls.clamp(-4.0, 4.0)[:, None] + an.clamp(-0.14, 0.14))
+    def _eval(da: torch.Tensor, ls: torch.Tensor, an: torch.Tensor, tr: torch.Tensor, Rb: torch.Tensor = R_base):
+        Rm, sc = C.rodrigues_t(da, max_rad=0.65) @ Rb, torch.exp(ls.clamp(-4.0, 4.0)[:, None] + an.clamp(-0.14, 0.14))
         v_b, n_b = ((vp[None] * sc[:, None]) @ Rm.transpose(1, 2)) + tr[:, None], F.normalize((nmp[None] / sc[:, None]) @ Rm.transpose(1, 2), dim=-1)
         col, alp, dep = ren.render_poses_multiview_vcol(*(_mirror_batch(v_b, fp, vcp, n_b, side_t, mid_side) if mirror else (v_b, fp, vcp, n_b)), cams, resolution=160, antialias=True)
         dice, out_p, l_col, ec = _score_vis(col, alp, alp * torch.sigmoid((bd160[None] - dep) / 0.008 + 1.8), m160, o160, rgb160, sd160, gx160, gy160, 0.002, True)
-        l_sdf = 24.0 * (F.relu(0.002 * base_ext - warp_sdf(v_b[:, sub].reshape(-1, 3), base_bvh).view(K, -1)).clamp(max=0.25 * base_ext) ** 2).mean(1) / (base_ext ** 2)
-        l_mir = F.relu(mid_side + 0.004 * base_ext - (v_b[:, sub] * side_t).sum(-1)).mean(1) / max(base_ext, 1e-4) if mirror else torch.zeros(K, device=device)
-        l_sym = (1.0 - (Rm[:, :, sax] * side_t[None]).sum(-1).abs()) if use_sym else torch.zeros(K, device=device)
+        l_sdf = 24.0 * (F.relu(0.002 * base_ext - warp_sdf(v_b[:, sub].reshape(-1, 3), base_bvh).view(len(Rb), -1)).clamp(max=0.25 * base_ext) ** 2).mean(1) / (base_ext ** 2)
+        l_mir = F.relu(mid_side + 0.004 * base_ext - (v_b[:, sub] * side_t).sum(-1)).mean(1) / max(base_ext, 1e-4) if mirror else torch.zeros(len(Rb), device=device)
+        l_sym = (1.0 - (Rm[:, :, sax] * side_t[None]).sum(-1).abs()) if use_sym else torch.zeros(len(Rb), device=device)
         l_ctr = w_ctr * (((tr * side_t[None]).sum(-1) - mid_side) / max(base_ext, 1e-4)) ** 2
         return 1.0 - dice, 10.0 * out_p, l_col, ec, l_sdf, l_mir, l_sym, 0.8 * (an ** 2).mean(1) + 18.0 * (l_mir ** 2) + 3.0 * l_mir + 0.25 * l_sym + l_ctr
     for step in range(n_st):
@@ -156,25 +163,28 @@ def _solve_single_part(pid: str, pgpu: C.GpuMesh, views: dict[str, CalibratedCon
                 best_per = torch.where(imp, per, best_per)
                 for j, t in enumerate((d_aa, log_s, aniso, trans)):
                     best_st[j][imp] = t[imp]
-    # Outlines tell where a part is and how large, not which way round: what is drawn on it tells that. Every candidate is drawn in full detail over
-    # the base, and the one taken both overlaps the part's pixels and looks like the pictures there: the product of the two shares is highest for it.
+    # Outlines tell where a part is and how large, not which way round: what is drawn on it tells that. Turned half round about one of its own axes a
+    # part fills the same box, so every fitted candidate is tried all four ways round where it stands. Each is drawn in full detail over the base, and
+    # the one taken both overlaps the part's pixels and looks like the pictures there: the product of the two shares is highest for it.
     with torch.no_grad():
-        fit = 1.0 - _eval(*best_st)[0]  # the overlap of outlines that the fit above made as large as it could
-        Rm, sc = C.rodrigues_t(best_st[0], max_rad=0.65) @ R_base, torch.exp(best_st[1].clamp(-4.0, 4.0)[:, None] + best_st[2].clamp(-0.14, 0.14))
+        ls, an = best_st[1].repeat_interleave(4, 0), best_st[2].repeat_interleave(4, 0)
+        sc = torch.exp(ls.clamp(-4.0, 4.0)[:, None] + an.clamp(-0.14, 0.14))
+        Rm, tr = _ways_round(C.rodrigues_t(best_st[0], max_rad=0.65) @ R_base, sc[::4], best_st[3], 0.5 * (pgpu.verts_full.min(0).values + pgpu.verts_full.max(0).values))
+        fit = 1.0 - _eval(torch.zeros_like(tr), ls, an, tr, Rm)[0]  # the overlap of outlines
         pictures = torch.stack([views[vn].rgb_t for vn in vnames])
         paper = torch.cat([pictures[:, 0], pictures[:, -1], pictures[:, :, 0], pictures[:, :, -1]], 1).median(1).values  # what each picture is drawn on
         base_there, base_depth = torch.stack([torch.tensor(views[vn].base_alpha, device=device) for vn in vnames]), torch.stack([views[vn].base_depth for vn in vnames])
         ground = torch.where(base_there[..., None], torch.stack([torch.tensor(views[vn].base_rgb, device=device) for vn in vnames]).float() / 255.0, paper[:, None, None])
         scenes = []
-        for k in range(K):
-            geo = (((pgpu.verts_full * sc[k]) @ Rm[k].T + best_st[3][k])[None], pgpu.faces_full, pgpu.vcol_full, F.normalize((pgpu.norms_full / sc[k]) @ Rm[k].T, dim=-1)[None])
+        for k in range(len(Rm)):
+            geo = (((pgpu.verts_full * sc[k]) @ Rm[k].T + tr[k])[None], pgpu.faces_full, pgpu.vcol_full, F.normalize((pgpu.norms_full / sc[k]) @ Rm[k].T, dim=-1)[None])
             col, alp, dep = ren.render_poses_multiview_vcol(*(_mirror_batch(*geo, side_t, mid_side) if mirror else geo), cams, resolution=pictures.shape[1], antialias=False)
             scenes.append(torch.where(((alp[0] > 0.5) & (dep[0] < base_depth))[..., None], col[0], ground))
         seen = vis_v > 0
         looks = fit * resemblance(pictures[seen], torch.stack([torch.tensor(masks[vn], device=device) for vn in vnames])[seen], torch.stack(scenes)[:, seen])
         win = int(torch.argmax(looks))  # where no picture shows the part, the candidate the sweep ranked first
     R_w = Rm[win].cpu().numpy().astype(np.float32)
-    return PartPose(pid, R_w, sc[win].cpu().numpy().astype(np.float32), best_st[3][win].cpu().numpy().astype(np.float32), mirror, False, float(looks[win]))
+    return PartPose(pid, R_w, sc[win].cpu().numpy().astype(np.float32), tr[win].cpu().numpy().astype(np.float32), mirror, False, float(looks[win]))
 def solve_stages3_4(base_mesh: Mesh, part_meshes: dict[str, Mesh], part_gpus: dict[str, C.GpuMesh], views: dict[str, CalibratedConceptView],
                     grounding: SceneGrounding, up: np.ndarray, fwd: np.ndarray, ren: C.NvDiffRenderer, rigid: Collection[str] = (), device: str = "cuda") -> tuple[dict[str, PartPose], dict[str, Mesh]]:
     """The parts posed to the views. A part named in ``rigid`` keeps its proportions; any other may be sized along each of its axes on its own."""

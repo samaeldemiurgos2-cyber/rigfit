@@ -149,6 +149,29 @@ def test_rotation_bank_48_and_stage5_topo_order_and_uv_welding() -> None:
     assert len(uv) == 4 and len(inv) == 6 and len(edges) == 5
 
 
+def test_ways_round_are_half_turns_that_fill_the_same_box() -> None:
+    _require_torch()
+    import torch
+
+    from rigfit.pipeline.solve_pose import _ways_round
+
+    torch.manual_seed(0)
+    verts = torch.rand(400, 3, dtype=torch.float64) * torch.tensor([1.0, 2.0, 0.5]) + torch.tensor([0.3, -0.2, 0.7])  # a box away from the origin
+    R = torch.linalg.qr(torch.randn(3, 3, 3, dtype=torch.float64)).Q
+    R, scale, shift = R * torch.linalg.det(R)[:, None, None], torch.rand(3, 3, dtype=torch.float64) + 0.5, torch.randn(3, 3, dtype=torch.float64)
+    turned, shifted = _ways_round(R, scale, shift, 0.5 * (verts.min(0).values + verts.max(0).values))
+    assert turned.shape == (12, 3, 3) and shifted.shape == (12, 3)
+    for k in range(3):
+        boxes = []
+        for j in range(4):
+            own = ((verts * scale[k]) @ turned[4 * k + j].T + shifted[4 * k + j] - shift[k]) @ R[k]  # in the frame of the pose as it was
+            boxes.append(torch.cat([own.min(0).values, own.max(0).values]))
+            angle = torch.rad2deg(torch.arccos(((torch.trace(R[k].T @ turned[4 * k + j]) - 1.0) / 2.0).clamp(-1.0, 1.0)))
+            assert abs(float(angle) - (0.0 if j == 0 else 180.0)) < 1e-4 and abs(float(torch.linalg.det(turned[4 * k + j])) - 1.0) < 1e-9
+        assert torch.allclose(turned[4 * k], R[k]) and torch.allclose(shifted[4 * k], shift[k])
+        assert all(torch.allclose(b, boxes[0], atol=1e-9) for b in boxes[1:])
+
+
 def test_rodrigues_t_exact_gradient_at_zero_and_sobel_corr_edge_cases() -> None:
     _require_torch()
     import torch
