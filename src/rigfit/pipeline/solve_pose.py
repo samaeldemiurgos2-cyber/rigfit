@@ -1,4 +1,4 @@
-"""Stages 3+4: Analytical 3D visual-hull -> 1 batched 48-rot GPU sweep -> Top-K yaw-twin Adam."""
+"""Stages 3+4: Analytical 3D visual-hull -> 1 batched 48-rot GPU sweep -> Top-K yaw-twin Adam -> the candidate that fits the part's pixels and looks like the pictures there."""
 from __future__ import annotations
 
 from collections.abc import Collection
@@ -11,6 +11,7 @@ import torch.nn.functional as F
 from rigfit.core.types import Mesh
 from rigfit.pipeline import common as C
 from rigfit.pipeline.calibrate import CalibratedConceptView
+from rigfit.pipeline.features import resemblance
 from rigfit.pipeline.grounding import SceneGrounding
 from rigfit.pipeline.warp_bvh import WarpMeshBVH, warp_sdf
 
@@ -155,13 +156,25 @@ def _solve_single_part(pid: str, pgpu: C.GpuMesh, views: dict[str, CalibratedCon
                 best_per = torch.where(imp, per, best_per)
                 for j, t in enumerate((d_aa, log_s, aniso, trans)):
                     best_st[j][imp] = t[imp]
+    # Outlines tell where a part is and how large, not which way round: what is drawn on it tells that. Every candidate is drawn in full detail over
+    # the base, and the one taken both overlaps the part's pixels and looks like the pictures there: the product of the two shares is highest for it.
     with torch.no_grad():
-        l_dice, l_out, l_col, ec, l_sdf, l_mir, l_sym, _ = _eval(*best_st)
-        rank_sc = 1.9 * l_dice + 2.4 * l_col + 0.55 * (1.0 - ec) + l_out + 0.5 * l_sdf + 4.0 * l_mir + 0.25 * l_sym
-        win = int(torch.argmin(torch.where(torch.isfinite(rank_sc), rank_sc, torch.full_like(rank_sc, 1e9))).item())
-    R_w = (C.rodrigues_t(best_st[0][win], max_rad=0.65) @ R_base[win]).detach().cpu().numpy().astype(np.float32)
-    s_w = np.exp(float(np.clip(best_st[1][win].item(), -4.0, 4.0)) + np.clip(best_st[2][win].cpu().numpy(), -0.14, 0.14)).astype(np.float32)
-    return PartPose(pid, R_w, s_w, best_st[3][win].cpu().numpy().astype(np.float32), mirror, False, float(-rank_sc[win].item()))
+        fit = 1.0 - _eval(*best_st)[0]  # the overlap of outlines that the fit above made as large as it could
+        Rm, sc = C.rodrigues_t(best_st[0], max_rad=0.65) @ R_base, torch.exp(best_st[1].clamp(-4.0, 4.0)[:, None] + best_st[2].clamp(-0.14, 0.14))
+        pictures = torch.stack([views[vn].rgb_t for vn in vnames])
+        paper = torch.cat([pictures[:, 0], pictures[:, -1], pictures[:, :, 0], pictures[:, :, -1]], 1).median(1).values  # what each picture is drawn on
+        base_there, base_depth = torch.stack([torch.tensor(views[vn].base_alpha, device=device) for vn in vnames]), torch.stack([views[vn].base_depth for vn in vnames])
+        ground = torch.where(base_there[..., None], torch.stack([torch.tensor(views[vn].base_rgb, device=device) for vn in vnames]).float() / 255.0, paper[:, None, None])
+        scenes = []
+        for k in range(K):
+            geo = (((pgpu.verts_full * sc[k]) @ Rm[k].T + best_st[3][k])[None], pgpu.faces_full, pgpu.vcol_full, F.normalize((pgpu.norms_full / sc[k]) @ Rm[k].T, dim=-1)[None])
+            col, alp, dep = ren.render_poses_multiview_vcol(*(_mirror_batch(*geo, side_t, mid_side) if mirror else geo), cams, resolution=pictures.shape[1], antialias=False)
+            scenes.append(torch.where(((alp[0] > 0.5) & (dep[0] < base_depth))[..., None], col[0], ground))
+        seen = vis_v > 0
+        looks = fit * resemblance(pictures[seen], torch.stack([torch.tensor(masks[vn], device=device) for vn in vnames])[seen], torch.stack(scenes)[:, seen])
+        win = int(torch.argmax(looks))  # where no picture shows the part, the candidate the sweep ranked first
+    R_w = Rm[win].cpu().numpy().astype(np.float32)
+    return PartPose(pid, R_w, sc[win].cpu().numpy().astype(np.float32), best_st[3][win].cpu().numpy().astype(np.float32), mirror, False, float(looks[win]))
 def solve_stages3_4(base_mesh: Mesh, part_meshes: dict[str, Mesh], part_gpus: dict[str, C.GpuMesh], views: dict[str, CalibratedConceptView],
                     grounding: SceneGrounding, up: np.ndarray, fwd: np.ndarray, ren: C.NvDiffRenderer, rigid: Collection[str] = (), device: str = "cuda") -> tuple[dict[str, PartPose], dict[str, Mesh]]:
     """The parts posed to the views. A part named in ``rigid`` keeps its proportions; any other may be sized along each of its axes on its own."""

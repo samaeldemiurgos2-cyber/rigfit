@@ -17,7 +17,7 @@ def _require_torch() -> None:
 
 def test_zero_banned_external_dependencies_across_src() -> None:
     """Verify ZERO imports of removed heavyweight dependencies anywhere in src/rigfit/."""
-    banned = {"cv2", "timm", "transformers", "huggingface_hub", "ipctk", "fast_simplification", "fal_client", "google"}
+    banned = {"cv2", "transformers", "huggingface_hub", "ipctk", "fast_simplification", "fal_client", "google"}  # timm is back: features.py
     src_root = Path(__file__).resolve().parent.parent / "src" / "rigfit"
     found: list[tuple[str, str]] = []
     for p in src_root.rglob("*.py"):

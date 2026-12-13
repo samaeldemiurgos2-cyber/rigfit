@@ -43,6 +43,7 @@ Jointly refines all part transforms via differentiable silhouette, depth, and la
 - Strict similarity (`Sim(3)`) on rigid and bilaterally mirrored parts (shared reflected transforms).
 - Bounded anisotropic scaling on hollow draped shells.
 - Deterministic Quality Gate checking tube-limb alignment and silhouette IoU, with automatic exclusion re-seeding and best-iterate rollback.
+- **Choice between candidates (`features.py`):** Outlines tell where a part is and how large, not which way round: a part turned half round covers the same pixels. Each fitted candidate is rendered in full detail over the base and compared with the concept views where they show the part, by the mean cosine between DINOv2 patch features of rendering and view. The candidate taken has the highest product of that and of the overlap of its outline with the part's pixels.
 
 ### Stage 4b — Reshape to the Concept Views (`reshape.py`)
 Moves, turns, grows and bends the posed parts until the scene, rendered through the calibrated cameras, shows what the concept views' label maps show. All parts are solved at once by gradient descent on antialiased label renders:

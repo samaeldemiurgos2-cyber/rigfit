@@ -1,0 +1,50 @@
+"""What a place in a picture looks like, and from that how much renderings of a part look like the pictures of it.
+
+Colours and outlines cannot tell a part from the same part turned half round; what is drawn on it can.
+DINOv2 patch features say what is drawn where, whatever the exact colours and the shading.
+"""
+
+from __future__ import annotations
+
+from functools import lru_cache
+
+import timm
+import torch
+import torch.nn.functional as F
+
+MODEL = "vit_base_patch14_dinov2.lvd142m"
+ROOM = 1.5  # the square looked at is this many times as wide as the part is in the picture: the part, and what it sits on
+
+
+@lru_cache(maxsize=1)
+def _model(device: str):
+    model = timm.create_model(MODEL, pretrained=True, num_classes=0).to(device).eval()
+    cfg = model.pretrained_cfg
+    return model, torch.tensor(cfg["mean"], device=device).view(1, 3, 1, 1), torch.tensor(cfg["std"], device=device).view(1, 3, 1, 1), cfg["input_size"][-1]
+
+
+@torch.no_grad()
+def resemblance(pictures: torch.Tensor, masks: torch.Tensor, shown: torch.Tensor) -> torch.Tensor:
+    """(K,) how much each of K renderings of the scene (K, V, H, W, 3) looks like the pictures (V, H, W, 3) where those show a part: masks (V, H, W).
+
+    Out of every picture, and out of every rendering through its camera, the square ROOM times as wide as the part's pixels is cut. The answer is the
+    cosine between their patch features, averaged over all patches of all pictures by how much of each patch the part covers; zero if no picture shows it.
+    """
+    model, mean, std, size = _model(str(pictures.device))
+    total, weight = pictures.new_zeros(shown.shape[0]), pictures.new_zeros(())
+    for picture, mask, drawn in zip(pictures, masks, shown.unbind(1)):
+        ys, xs = torch.where(mask)
+        if not len(ys):
+            continue
+        (height, width), (y0, y1, x0, x1) = mask.shape, (float(a) for a in (ys.min(), ys.max() + 1, xs.min(), xs.max() + 1))
+        half = ROOM * max((x1 - x0) / width, (y1 - y0) / height)
+        square = F.affine_grid(pictures.new_tensor([[[half, 0.0, (x0 + x1) / width - 1.0], [0.0, half, (y0 + y1) / height - 1.0]]]), (1, 1, size, size), align_corners=False)
+        images = F.grid_sample(torch.cat([picture[None], drawn]).permute(0, 3, 1, 2), square.expand(len(drawn) + 1, -1, -1, -1), padding_mode="border", align_corners=False)
+        with torch.autocast(pictures.device.type, dtype=torch.float16, enabled=pictures.is_cuda):
+            patches = model.forward_features((images - mean) / std)[:, model.num_prefix_tokens :]
+        patches = F.normalize(patches.float(), dim=-1)
+        side = int(patches.shape[1] ** 0.5)
+        covered = F.adaptive_avg_pool2d(F.grid_sample(mask[None, None].float(), square, align_corners=False), side).flatten()
+        total += ((patches[1:] * patches[:1]).sum(-1) * covered).sum(1)
+        weight += covered.sum()
+    return total / weight.clamp(min=1e-6)

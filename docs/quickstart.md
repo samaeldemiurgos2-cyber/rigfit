@@ -7,6 +7,7 @@ Assemble unplaced 3D part meshes (from Tripo3D, Hunyuan3D, Meshy, or artist expo
 - **Python 3.11+**
 - **NVIDIA CUDA GPU** (8+ GB VRAM recommended) for Stages 1–5
 - **`GEMINI_API_KEY`** environment variable for Stage 2 semantic multi-view grounding (and optional `--critic` Stage 6 check)
+- **Internet on the first run**, to download the DINOv2 weights (about 350 MB, cached by Hugging Face Hub afterwards)
 
 > **Lightweight CPU install:** `pip install -e .` installs the pure-Python GLB/OBJ codecs and `rigfit inspect` without pulling PyTorch or CUDA dependencies.
 
