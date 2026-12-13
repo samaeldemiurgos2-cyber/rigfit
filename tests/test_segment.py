@@ -40,3 +40,16 @@ def test_the_hosted_model_is_asked_where_a_key_is_set_and_the_local_one_otherwis
     monkeypatch.setenv(variable, "x")
     (mask,), by = S.segment(PICTURES, [REGION])
     assert np.array_equal(mask, part) and by == "SAM 3.1 (fal)"
+
+
+def test_the_local_model_steps_in_where_the_hosted_one_fails(monkeypatch) -> None:
+    def refuse(*_):
+        raise RuntimeError("hosted SAM 3.1: HTTP 403")
+
+    part = _mask(10, 30, 10, 30)
+    monkeypatch.setenv("FAL_KEY", "x")
+    monkeypatch.setattr(S, "_ask_fal", refuse)
+    monkeypatch.setattr(S, "_ask_local", lambda pictures, regions, device: [[(part, 0.8)]])
+    with pytest.warns(UserWarning, match="HTTP 403"):
+        (mask,), by = S.segment(PICTURES, [REGION])
+    assert np.array_equal(mask, part) and by == "SAM 2.1 (local)"

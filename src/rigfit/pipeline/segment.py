@@ -1,4 +1,4 @@
-"""Pixel masks of the regions the VLM boxed: SAM 3.1 from a hosted provider where its key is set, else SAM 2.1 on this machine.
+"""Pixel masks of the regions the VLM boxed: SAM 3.1 from a hosted provider where its key is set, else (or if that fails) SAM 2.1 on this machine.
 
 A hosted model is asked one question a region: the part's description and its box. The local one, which
 takes no words, is asked with the VLM's points and the box, and with each alone. Either answers with several
@@ -14,6 +14,7 @@ import os
 import time
 import urllib.error
 import urllib.request
+import warnings
 from collections.abc import Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -41,9 +42,13 @@ def provider() -> tuple[str, str] | None:
 
 def segment(pictures: Mapping[str, np.ndarray], regions: Sequence[Region], device: str = "cuda") -> tuple[list[np.ndarray], str]:
     """One mask per region, as large as its picture (H, W, 3), and what made them."""
+    answers = None
     if hosted := provider():
-        answers, by = _ask_fal(pictures, regions, hosted[1]), "SAM 3.1 (fal)"
-    else:
+        try:
+            answers, by = _ask_fal(pictures, regions, hosted[1]), "SAM 3.1 (fal)"
+        except (RuntimeError, OSError) as exc:
+            warnings.warn(f"{exc}; using SAM 2.1 on this machine", stacklevel=2)
+    if answers is None:
         answers, by = _ask_local(pictures, regions, device), "SAM 2.1 (local)"
     nothing = {view: np.zeros(p.shape[:2], bool) for view, p in pictures.items()}
     return [max(a, key=lambda found, r=r: found[1] * fits(found[0], r), default=(nothing[r.view], 0.0))[0] for r, a in zip(regions, answers, strict=True)], by
