@@ -7,7 +7,8 @@ keeps its shape. All of it is found at once, by gradient descent on what the cam
 
   seen     every part covers the pixels the pictures' label maps give it, and no others
   front    where the pictures show a part that is there but hidden, it comes in front of what hides it
-  outside  no part that bends sinks into the base (a rigid one may be mounted into it)
+  outside  no part that bends sinks into the base: it gives way by bending, and stays where the pictures
+           put it (a rigid one may be mounted into the base)
   strain   stretching and shearing a part costs
 
 What that is too coarse to settle, stack() settles vertex by vertex on the parts that bend: where
@@ -398,11 +399,12 @@ def reshape(
     margin, reach, strain = MARGIN * size, REACH * size, STRAIN / flex
     soft = [i for i, p in enumerate(parts) if not p.rigid]
     picks = [torch.linspace(0, len(rest[i]) - 1, min(len(rest[i]), 2048), device=device).long() for i in soft]
+    probes = [(rest[i][pick], [w[pick] for w in weights[i]]) for i, pick in zip(soft, picks)]  # the points of every part that bends that the base is asked about
 
     def losses():
-        meshes = [base_v]
+        meshes, shapes = [base_v], [shape(i) for i in range(len(parts))]
         for i in range(len(parts)):
-            meshes.append(moved(i, rest[i], weights[i], *shape(i)))
+            meshes.append(moved(i, rest[i], weights[i], *shapes[i]))
             if planes[i] is not None:
                 meshes.append(mirrored(meshes[-1], planes[i]))
         clip, depth = cams(torch.cat(meshes))
@@ -423,8 +425,8 @@ def reshape(
             front.append((reach * (1.0 - torch.exp(-behind / reach)) * hidden).sum() / size / area[k])
 
         sunk = [base_v.new_zeros(()) for _ in parts]
-        if soft:  # one question to the base for all parts that bend
-            inside = F.relu(margin - outside(torch.cat([meshes[mesh_of[i]][pick] for i, pick in zip(soft, picks)])))
+        if soft:  # one question to the base for all parts that bend. Where a part is, how it is turned and how large, the pictures alone decide: this only bends it.
+            inside = F.relu(margin - outside(torch.cat([moved(i, x, w, shapes[i][0].detach(), shapes[i][1].detach(), shapes[i][2]) for i, (x, w) in zip(soft, probes)])))
             for i, part in zip(soft, inside.split([len(pick) for pick in picks])):
                 sunk[i] = part.mean() / size
         strained = [torch.zeros(()) if bends[i] is None else lattices[i].strain(bends[i] * diag[i]) for i in range(len(parts))]

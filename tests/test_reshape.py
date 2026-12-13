@@ -94,6 +94,16 @@ def test_reshape_stretches_a_part_to_its_pixels_as_far_as_flex_allows_and_a_rigi
 
 
 @needs_gpu
+def test_reshape_bends_a_part_out_of_the_base_and_leaves_it_where_it_is() -> None:
+    plate = _sheet((-0.1, 0.1), (-0.1, 0.1), 0.0, n=9)
+    plate[0][:, 2] = 0.2 * plate[0][:, 0]  # tilted: one half lies in the base, which is all that is behind z = 0
+    (moved,), report = reshape(tuple(map(torch.tensor, _sheet((-0.5, 0.5), (-0.5, 0.5), 0.0))), [Part(1, plate[0], plate)], [CAMERA], _picture(),  # no picture shows the plate
+                               outside=lambda x: -x[:, 2], size=1.0)
+    assert moved[:, 2].max() < 0.5 * plate[0][:, 2].max()  # the half that lay in the base has come up
+    assert report["turned_moved_grown"][0] == [0.0, 0.0, 1.0]  # by bending alone
+
+
+@needs_gpu
 def test_stack_brings_a_part_in_front_where_it_is_shown_and_under_the_rigid_parts_shown_in_front_of_the_ground() -> None:
     margin, layer = MARGIN, LAYER  # the scene's size is one
     ground = _sheet((-0.5, 0.5), (-0.5, 0.5), 0.0)

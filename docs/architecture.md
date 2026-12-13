@@ -46,7 +46,7 @@ Jointly refines all part transforms via differentiable silhouette, depth, and la
 
 ### Stage 4b — Reshape to the Concept Views (`reshape.py`)
 Moves, turns, grows and bends the posed parts until the scene, rendered through the calibrated cameras, shows what the concept views' label maps show. All parts are solved at once by gradient descent on antialiased label renders:
-- **Every part:** Bends through one cubic B-spline lattice per part and stays outside the base.
+- **Every part:** Bends through one cubic B-spline lattice per part and stays outside the base. Staying outside only bends a part: where it is, how it is turned and how large it is, the concept views alone decide.
 - **Parts named with `--rigid`:** Keep their shape: they are only moved, turned and sized as a whole, and may be mounted into the base.
 - **Price of strain (`--flex`):** Stretching, shearing and bending cost in proportion to the squared strain; `--flex` divides the price.
 
