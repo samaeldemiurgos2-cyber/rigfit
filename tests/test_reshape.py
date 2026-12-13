@@ -11,7 +11,7 @@ torch = pytest.importorskip("torch")
 pytest.importorskip("nvdiffrast")
 
 from rigfit.pipeline.common import OrthoCamera  # noqa: E402
-from rigfit.pipeline.reshape import LAYER, MARGIN, Lattice, Part, aim, reshape, stack, stretched  # noqa: E402
+from rigfit.pipeline.reshape import LAYER, MARGIN, Lattice, Part, aim, reshape, stack  # noqa: E402
 
 needs_gpu = pytest.mark.skipif(not torch.cuda.is_available(), reason="the rasteriser needs CUDA")
 PIXELS = 128
@@ -61,14 +61,6 @@ def test_strain_charges_stretch_and_shear_but_not_turning() -> None:
     assert float(lat.strain(torch.tensor(grid @ skew.T + 0.7, dtype=torch.float32))) == pytest.approx(0.0, abs=1e-9)
 
 
-def test_a_part_stretched_as_a_whole_is_charged_what_the_lattice_charges_for_the_same_stretch() -> None:
-    lat, grid = _lattice_and_rest_points()
-    s = torch.tensor([0.05, -0.02, 0.01, 0.03, -0.04, 0.02])
-    S = stretched(s)
-    assert torch.equal(S, S.T)
-    assert float((S**2).sum()) == pytest.approx(float(lat.strain(torch.tensor(grid, dtype=torch.float32) @ S)), rel=1e-4)
-
-
 @needs_gpu
 @pytest.mark.parametrize("far", [1.0, 1.5])  # the cameras it starts from may draw the base half as large again as the pictures show it
 def test_aim_finds_the_cameras_that_see_the_base_where_the_pictures_show_it_whatever_a_part_hides(far: float) -> None:
@@ -83,22 +75,26 @@ def test_aim_finds_the_cameras_that_see_the_base_where_the_pictures_show_it_what
 
 
 @needs_gpu
-def test_reshape_stretches_a_rigid_part_to_its_pixels_and_flex_sets_how_far() -> None:
-    plate = _sheet((-0.1, 0.1), (-0.1, 0.1), -0.05, n=9)
+def test_reshape_stretches_a_part_to_its_pixels_as_far_as_flex_allows_and_a_rigid_part_keeps_its_shape() -> None:
+    n = 9
+    plate = _sheet((-0.1, 0.1), (-0.1, 0.1), -0.05, n=n)
     picture = _picture((1, (-0.2, 0.2), (-0.1, 0.1)))  # the picture shows the plate twice as wide, and no taller
 
-    def aspect(flex: float) -> float:
-        (moved,), report = reshape(tuple(map(torch.tensor, _sheet((-0.5, 0.5), (-0.5, 0.5), 0.0))), [Part(1, plate[0], plate, soft=False)], [CAMERA], picture,
+    def edges(flex: float, rigid: bool = False) -> tuple[float, float]:
+        """How long the plate's edges along x and along y are afterwards."""
+        (moved,), report = reshape(tuple(map(torch.tensor, _sheet((-0.5, 0.5), (-0.5, 0.5), 0.0))), [Part(1, plate[0], plate, rigid=rigid)], [CAMERA], picture,
                                    outside=lambda x: torch.ones(len(x), device=x.device), size=1.0, flex=flex)
         assert report["after"]["seen"][0] < report["before"]["seen"][0]
-        return float(np.ptp(moved[:, 0]) / np.ptp(moved[:, 1]))
+        return float(np.linalg.norm(moved[n * (n - 1)] - moved[0])), float(np.linalg.norm(moved[n - 1] - moved[0]))
 
-    stiff, loose = aspect(0.25), aspect(4.0)
-    assert 1.0 < stiff < loose <= 2.05
+    (stiff_wide, stiff_tall), (loose_wide, loose_tall) = edges(0.25), edges(4.0)
+    assert 1.0 < stiff_wide / stiff_tall < loose_wide / loose_tall <= 2.05
+    wide, tall = edges(4.0, rigid=True)
+    assert wide == pytest.approx(tall, rel=1e-5) and wide > 0.2  # it has grown, and that is all
 
 
 @needs_gpu
-def test_stack_brings_a_soft_part_in_front_where_it_is_shown_and_under_the_rigid_parts_shown_in_front_of_the_ground() -> None:
+def test_stack_brings_a_part_in_front_where_it_is_shown_and_under_the_rigid_parts_shown_in_front_of_the_ground() -> None:
     margin, layer = MARGIN, LAYER  # the scene's size is one
     ground = _sheet((-0.5, 0.5), (-0.5, 0.5), 0.0)
     cloth = _sheet((-0.4, 0.4), (-0.4, 0.4), 0.3 * layer, n=81)  # lies just under the ground's surface
@@ -106,7 +102,7 @@ def test_stack_brings_a_soft_part_in_front_where_it_is_shown_and_under_the_rigid
     proud = _sheet((0.1, 0.3), (-0.1, 0.1), -1.5 * margin)  # a rigid plate standing out of it, less far than the cloth's place on the ground
     close = _sheet((-0.1, 0.1), (0.2, 0.35), -0.5 * margin)  # a rigid plate lying on it, closer than the cloth is kept from what it lies on
     picture = _picture((1, (-0.4, 0.4), (-0.4, 0.4)), (2, (-0.3, -0.1), (-0.1, 0.1)), (3, (0.1, 0.3), (-0.1, 0.1)), (4, (-0.1, 0.1), (0.2, 0.35)))
-    (new, _, _, _), report = stack([(*cloth, 1, True), (*sunk, 2, False), (*proud, 3, False), (*close, 4, False)], ground, [CAMERA], picture, size=1.0)
+    (new, _, _, _), report = stack([(*cloth, 1, False), (*sunk, 2, True), (*proud, 3, True), (*close, 4, True)], ground, [CAMERA], picture, size=1.0)
 
     x, y, z = new.T
     assert report["order"] == [1]

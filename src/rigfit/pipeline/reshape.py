@@ -1,18 +1,17 @@
 """Reshape: move and bend the placed parts until the scene, seen through the cameras, shows what the pictures show.
 
-Every part moves, turns and grows as a whole. A rigid part also stretches as a whole, so that what
-is straight on it stays straight. A soft part bends: it gets one smooth deformation of the space
-around it, a lattice of control points over its bounding box, blended by cubic B-splines, so that
-seams, loose pieces and inner faces all move together. All of it is found at once, by gradient
-descent on what the cameras see:
+Every part moves, turns and grows as a whole, and it bends: it gets one smooth deformation of the
+space around it, a lattice of control points over its bounding box, blended by cubic B-splines, so
+that seams, loose pieces and inner faces all move together. A part marked rigid does not bend: it
+keeps its shape. All of it is found at once, by gradient descent on what the cameras see:
 
   seen     every part covers the pixels the pictures' label maps give it, and no others
   front    where the pictures show a part that is there but hidden, it comes in front of what hides it
-  outside  no soft part sinks into the base (a rigid one may be mounted into it)
+  outside  no part that bends sinks into the base (a rigid one may be mounted into it)
   strain   stretching and shearing a part costs
 
-What that is too coarse to settle, stack() settles vertex by vertex on the soft parts: where a
-picture shows a part, that part lies in front, and what lies close under it is laid in order on
+What that is too coarse to settle, stack() settles vertex by vertex on the parts that bend: where
+a picture shows a part, that part lies in front, and what lies close under it is laid in order on
 the ground.
 
 Before any part is placed, aim() puts the cameras where the pictures show the base itself.
@@ -21,8 +20,8 @@ Before any part is placed, aim() puts the cameras where the pictures show the ba
 from __future__ import annotations
 
 import time
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, replace
-from typing import Callable, Sequence
 
 import numpy as np
 import nvdiffrast.torch as dr
@@ -33,7 +32,7 @@ from scipy.interpolate import BSpline
 from rigfit.core.types import Mesh
 from rigfit.pipeline import common as C
 from rigfit.pipeline.calibrate import see_base
-from rigfit.pipeline.solve_pose import is_soft_part, twin_name
+from rigfit.pipeline.solve_pose import twin_name
 from rigfit.pipeline.warp_bvh import WarpMeshBVH, warp_sdf
 
 LATTICE = 5  # control points along each axis of a part's box
@@ -56,7 +55,7 @@ class Part:
     label: int  # the label the pictures give this part: 1 and up, 0 is the base
     verts: np.ndarray  # (N, 3) every vertex, as placed
     coarse: tuple[np.ndarray, np.ndarray]  # (n, 3) vertices and (f, 3) faces of a coarse copy, as placed
-    soft: bool  # a soft part bends; a rigid one stretches as a whole
+    rigid: bool = False  # a rigid part keeps its shape; any other bends
     twin: tuple[np.ndarray, float] | None = None  # plane (unit normal, offset) the part has a mirrored copy across
 
 
@@ -118,11 +117,11 @@ class Cameras:
 def stack(
     meshes: Sequence[tuple[np.ndarray, np.ndarray, int, bool]], base: tuple[np.ndarray, np.ndarray], cameras: Sequence, labels: np.ndarray, size: float, ctx=None, device: str = "cuda"
 ) -> tuple[list[np.ndarray], dict]:
-    """New vertices for every mesh (vertices (N, 3), faces (F, 3), label, whether it is soft): the
-    layers lie in the order the pictures show. Also the order found (the soft parts' labels, from
-    the innermost out) and what it was found from.
+    """New vertices for every mesh (vertices (N, 3), faces (F, 3), label, whether it is rigid): the
+    layers lie in the order the pictures show. Also the order found (the labels of the parts that
+    are not rigid, from the innermost out) and what it was found from.
 
-    Only soft parts move; the base and the rigid parts are the ground. Along every ray of every
+    The base and the rigid parts are the ground; the other parts, called soft here, move. Along every ray of every
     picture, what lies on the part the pixel shows, or with it on the ground (all within LAYER), is
     sorted into a stack, MARGIN apart, on the ground (or LAYER under that part, where the ground is
     farther): first the other parts, in the order the pictures show them over one another most
@@ -139,7 +138,7 @@ def stack(
         return torch.tensor(np.ascontiguousarray(a), dtype=dtype, device=device)
 
     verts, faces, kinds, graphs = [tensor(m[0]) for m in meshes], [tensor(m[1], torch.int32) for m in meshes], [m[2] for m in meshes], {}
-    gives = sorted({m[2] for m in meshes if m[3]})
+    gives = sorted({m[2] for m in meshes if not m[3]})
     for i, (v, f) in enumerate(zip(verts, faces)):
         if kinds[i] in gives:  # vertices at one place are one vertex: seams must not open
             same = torch.unique(torch.round(v / (1e-6 * size)).long(), dim=0, return_inverse=True)[1]
@@ -303,11 +302,6 @@ def mirrored(v, plane):
     return v - 2.0 * ((v * normal).sum(-1, keepdim=True) - offset) * normal
 
 
-def stretched(s: torch.Tensor) -> torch.Tensor:
-    """The symmetric matrix with s[:3] on its diagonal and s[3:] beside it: the strain of a part stretched as a whole."""
-    return torch.stack([s[0], s[3], s[4], s[3], s[1], s[5], s[4], s[5], s[2]]).view(3, 3)
-
-
 def turned(w: torch.Tensor) -> torch.Tensor:
     """The rotation about the axis w by its length, as a matrix."""
     zero = w.new_zeros(())
@@ -349,28 +343,25 @@ def reshape(
 
     # The few numbers that are found live on the CPU, where arithmetic on them costs next to nothing; every step hands each part's
     # matrix, shift and control points to the device once.
-    lattices, weights, rest, faces, planes, centres, wholes, bends, stretches = [], [], [], [], [], [], [], [], []
+    lattices, weights, rest, faces, planes, centres, wholes, bends = [], [], [], [], [], [], [], []
     for p in parts:
         lo, hi = p.verts.min(0), p.verts.max(0)
         pad = 0.02 * float(np.linalg.norm(hi - lo))
         lat = Lattice(lo - pad, hi + pad, LATTICE)
         lattices.append(lat)
-        weights.append([w.to(device) for w in lat.weights(p.coarse[0])] if p.soft else None)
+        weights.append(None if p.rigid else [w.to(device) for w in lat.weights(p.coarse[0])])
         rest.append(tensor(p.coarse[0]))
         faces.append(tensor(p.coarse[1], torch.int32))
         planes.append(None if p.twin is None else (tensor(p.twin[0]), float(p.twin[1])))
         centres.append(tensor(0.5 * (lo + hi)))
         wholes.append(torch.zeros(7, requires_grad=True))  # turn (3), move (3, in sizes of the part), grow (1, log)
-        bends.append(torch.zeros(LATTICE, LATTICE, LATTICE, 3, requires_grad=True) if p.soft else None)
-        stretches.append(None if p.soft else torch.zeros(6, requires_grad=True))
+        bends.append(None if p.rigid else torch.zeros(LATTICE, LATTICE, LATTICE, 3, requires_grad=True))
     diag = [float(np.linalg.norm(lat.size)) for lat in lattices]
-    params = wholes + [x for x in bends + stretches if x is not None]
+    params = wholes + [x for x in bends if x is not None]
 
     def shape(i):
         """Part i's whole motion as a matrix and a shift, and its control points' displacements if it bends: on the device."""
         matrix = torch.exp(wholes[i][6]) * turned(wholes[i][:3]).T
-        if stretches[i] is not None:
-            matrix = (torch.eye(3) + stretched(stretches[i])) @ matrix
         return matrix.to(device), (wholes[i][3:6] * diag[i]).to(device), None if bends[i] is None else (bends[i] * diag[i]).to(device)
 
     def moved(i, x, w, matrix, shift, bend):
@@ -405,7 +396,7 @@ def reshape(
                      torch.cat([mesh_faces[m] + int(off) for m, off in zip(members, offsets)]).contiguous()))
     want_kind = F.interpolate(tensor(labels)[:, None], size=(resolution, resolution), mode="nearest")[:, 0].long()
     margin, reach, strain = MARGIN * size, REACH * size, STRAIN / flex
-    soft = [i for i, p in enumerate(parts) if p.soft]
+    soft = [i for i, p in enumerate(parts) if not p.rigid]
     picks = [torch.linspace(0, len(rest[i]) - 1, min(len(rest[i]), 2048), device=device).long() for i in soft]
 
     def losses():
@@ -432,11 +423,11 @@ def reshape(
             front.append((reach * (1.0 - torch.exp(-behind / reach)) * hidden).sum() / size / area[k])
 
         sunk = [base_v.new_zeros(()) for _ in parts]
-        if soft:  # one question to the base for all soft parts
+        if soft:  # one question to the base for all parts that bend
             inside = F.relu(margin - outside(torch.cat([meshes[mesh_of[i]][pick] for i, pick in zip(soft, picks)])))
             for i, part in zip(soft, inside.split([len(pick) for pick in picks])):
                 sunk[i] = part.mean() / size
-        strained = [(stretched(stretches[i]) ** 2).sum() if bends[i] is None else lattices[i].strain(bends[i] * diag[i]) for i in range(len(parts))]
+        strained = [torch.zeros(()) if bends[i] is None else lattices[i].strain(bends[i] * diag[i]) for i in range(len(parts))]
         return seen, torch.stack(front), torch.stack(sunk), torch.stack(strained).to(device)
 
     def total(seen, front, sunk, strained):
@@ -456,11 +447,10 @@ def reshape(
     descend(params, cost)
     with torch.no_grad():
         last = [t.cpu().numpy().round(4).tolist() for t in losses()]
-        new = [moved(i, tensor(p.verts), [w.to(device) for w in lattices[i].weights(p.verts)] if p.soft else None, *shape(i)).cpu().numpy() for i, p in enumerate(parts)]
-        whole = [[round(float(torch.rad2deg(w[:3].norm())), 2), round(float(w[3:6].norm()), 4), round(float(w[6].exp()), 4),
-                  0.0 if s is None else round(float(torch.linalg.eigvalsh(stretched(s)).abs().max()), 4)] for w, s in zip(wholes, stretches)]
+        new = [moved(i, tensor(p.verts), None if p.rigid else [w.to(device) for w in lattices[i].weights(p.verts)], *shape(i)).cpu().numpy() for i, p in enumerate(parts)]
+        whole = [[round(float(torch.rad2deg(w[:3].norm())), 2), round(float(w[3:6].norm()), 4), round(float(w[6].exp()), 4)] for w in wholes]
     names = ("seen", "front", "sunk", "strain")
-    return new, {"labels": kinds, "before": dict(zip(names, first)), "after": dict(zip(names, last)), "turned_moved_grown_stretched": whole, "trace": trace,
+    return new, {"labels": kinds, "before": dict(zip(names, first)), "after": dict(zip(names, last)), "turned_moved_grown": whole, "trace": trace,
                  "seconds": round(time.perf_counter() - began, 2)}
 
 
@@ -477,12 +467,12 @@ def aim_views(base_gpu: C.GpuMesh, views: dict, grounding, ren: C.NvDiffRenderer
     return {**views, **{vn: replace(views[vn], cam=cam, **seen) for vn, cam, seen in zip(names, cams, see_base(base_gpu, cams, ren))}}, report
 
 
-def reshape_parts(base: Mesh, base_gpu: C.GpuMesh, posed: dict[str, Mesh], poses: dict, views: dict, grounding, side: np.ndarray, ctx, device: str = "cuda",
-                  flex: float = 1.0) -> tuple[dict[str, Mesh], dict]:
-    """Stage 4b: the posed parts, moved and stretched (the soft ones bent) to the pictures' label maps; mirrored copies stay mirror images."""
+def reshape_parts(base: Mesh, base_gpu: C.GpuMesh, posed: dict[str, Mesh], poses: dict, views: dict, grounding, side: np.ndarray, ctx, rigid: Collection[str] = (),
+                  device: str = "cuda", flex: float = 1.0) -> tuple[dict[str, Mesh], dict]:
+    """Stage 4b: the posed parts, moved and bent (those named in rigid only moved) to the pictures' label maps; mirrored copies stay mirror images."""
     bv = base.vertices.astype(np.float32)
     middle, hull = float(0.5 * ((bv @ side).min() + (bv @ side).max())), WarpMeshBVH(bv, base.faces.astype(np.int32), device=device)
-    parts = [Part(i, posed[pid].vertices, C.simplify_mesh_proxy(posed[pid], target_faces=8000), is_soft_part(pid, grounding.parts[pid].sam_prompt),
+    parts = [Part(i, posed[pid].vertices, C.simplify_mesh_proxy(posed[pid], target_faces=8000), pid in rigid,
                   (side, middle) if poses[pid].mirror_pair else None) for i, pid in enumerate(grounding.part_order, 1)]
     moved, report = reshape((base_gpu.verts_proxy, base_gpu.faces_proxy), parts, *_pictures(views, grounding), lambda x: warp_sdf(x, hull),
                             float(np.linalg.norm(bv.max(0) - bv.min(0))), flex=flex, ctx=ctx, device=device)
@@ -494,9 +484,9 @@ def reshape_parts(base: Mesh, base_gpu: C.GpuMesh, posed: dict[str, Mesh], poses
     return out, report
 
 
-def stack_parts(base: Mesh, posed: dict[str, Mesh], views: dict, grounding, ctx, device: str = "cuda") -> tuple[dict[str, Mesh], dict]:
-    """Stage 5b: the soft parts' layers, in the order the pictures show; and that order, from the innermost part out."""
-    kind = {name: (i, is_soft_part(pid, grounding.parts[pid].sam_prompt)) for i, pid in enumerate(grounding.part_order, 1) for name in (pid, twin_name(pid))}
+def stack_parts(base: Mesh, posed: dict[str, Mesh], views: dict, grounding, ctx, rigid: Collection[str] = (), device: str = "cuda") -> tuple[dict[str, Mesh], dict]:
+    """Stage 5b: the layers of the parts not named in rigid, in the order the pictures show; and that order, from the innermost part out."""
+    kind = {name: (i, pid in rigid) for i, pid in enumerate(grounding.part_order, 1) for name in (pid, twin_name(pid))}
     keys = sorted(posed)
     bv = base.vertices
     stacked, report = stack([(posed[k].vertices, posed[k].faces, *kind[k]) for k in keys], (bv, base.faces), *_pictures(views, grounding),

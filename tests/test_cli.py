@@ -53,6 +53,7 @@ def test_cli_assemble_argument_parsing(tmp_path) -> None:
     assert args.output_mode == "assembled"
     assert args.part_frame == "local"
     assert args.flex == 1.0
+    assert args.rigid == []
     assert args.contact is False
 
     args_parts = parser.parse_args(
@@ -65,11 +66,24 @@ def test_cli_assemble_argument_parsing(tmp_path) -> None:
             "world",
             "--flex",
             "2",
+            "--rigid",
+            "helmet",
+            "sword",
+            "--rigid",
+            "crown",
         ]
     )
     assert args_parts.output_mode == "parts"
     assert args_parts.part_frame == "world"
     assert args_parts.flex == 2.0
+    assert args_parts.rigid == ["helmet", "sword", "crown"]
+
+
+def test_cli_assemble_rejects_a_rigid_name_that_is_no_part_of_any_scene(tmp_path) -> None:
+    (tmp_path / "scene_a" / "parts_raw").mkdir(parents=True)
+    (tmp_path / "scene_a" / "parts_raw" / "helmet.glb").touch()
+    with pytest.raises(ValueError, match="helmat"):
+        main(["assemble", str(tmp_path / "scene_a"), "--rigid", "helmat"])
 
 
 @pytest.mark.parametrize("flex", ["0.1", "5", "nan", "inf", "soft"])

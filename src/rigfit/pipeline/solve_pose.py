@@ -1,6 +1,7 @@
 """Stages 3+4: Analytical 3D visual-hull -> 1 batched 48-rot GPU sweep -> Top-K yaw-twin Adam."""
 from __future__ import annotations
 
+from collections.abc import Collection
 from dataclasses import make_dataclass, replace
 
 import numpy as np
@@ -13,13 +14,10 @@ from rigfit.pipeline.calibrate import CalibratedConceptView
 from rigfit.pipeline.grounding import SceneGrounding
 from rigfit.pipeline.warp_bvh import WarpMeshBVH, warp_sdf
 
-_SOFT_KW = ("cloak", "cape", "tunic", "robe", "coat", "scarf", "mantle", "caparison", "skirt", "cloth", "fabric", "boot", "hat", "hood", "dress", "shirt", "pants", "drape")
 PartPose = make_dataclass("PartPose", ["name", "rotation", "scale", "translation", ("mirror_pair", bool, False), ("split_bilateral", bool, False), ("score", float, 0.0)])
 
 def twin_name(pid: str) -> str:
     return (pid[:-2] + "_r") if pid.endswith("_l") else (pid + "_r")
-def is_soft_part(name: str, prompt: str = "") -> bool:
-    return any(k in f"{name} {prompt}".lower() for k in _SOFT_KW)
 def _axis_rot(axis: np.ndarray, angle: float) -> np.ndarray:
     u = C.unit(axis).astype(np.float64)
     K = np.array([[0, -u[2], u[1]], [u[2], 0, -u[0]], [-u[1], u[0], 0]], np.float64)
@@ -165,7 +163,8 @@ def _solve_single_part(pid: str, pgpu: C.GpuMesh, views: dict[str, CalibratedCon
     s_w = np.exp(float(np.clip(best_st[1][win].item(), -4.0, 4.0)) + np.clip(best_st[2][win].cpu().numpy(), -0.14, 0.14)).astype(np.float32)
     return PartPose(pid, R_w, s_w, best_st[3][win].cpu().numpy().astype(np.float32), mirror, False, float(-rank_sc[win].item()))
 def solve_stages3_4(base_mesh: Mesh, part_meshes: dict[str, Mesh], part_gpus: dict[str, C.GpuMesh], views: dict[str, CalibratedConceptView],
-                    grounding: SceneGrounding, up: np.ndarray, fwd: np.ndarray, ren: C.NvDiffRenderer, device: str = "cuda") -> tuple[dict[str, PartPose], dict[str, Mesh]]:
+                    grounding: SceneGrounding, up: np.ndarray, fwd: np.ndarray, ren: C.NvDiffRenderer, rigid: Collection[str] = (), device: str = "cuda") -> tuple[dict[str, PartPose], dict[str, Mesh]]:
+    """The parts posed to the views. A part named in ``rigid`` keeps its proportions; any other may be sized along each of its axes on its own."""
     up_u, fwd_u = C.unit(up).astype(np.float32), C.unit(fwd).astype(np.float32)
     side_u = C.unit(np.cross(up_u, fwd_u)).astype(np.float32)
     B, bv = np.stack([side_u, up_u, fwd_u], axis=1).astype(np.float32), base_mesh.vertices.astype(np.float32)
@@ -195,7 +194,7 @@ def solve_stages3_4(base_mesh: Mesh, part_meshes: dict[str, Mesh], part_gpus: di
                     y0, x0, y1, x1 = inst["box_2d"]
                     bm[max(0, int(y0 * H / 1000)):min(H, int(y1 * H / 1000)), max(0, int(x0 * W / 1000)):min(W, int(x1 * W / 1000))] = True
             hull_m[vn] = excl[vn] | (occ[vn] & (pg.union_masks.get(vn, excl[vn]) | bm)) if over_map[pid] else excl[vn]
-        poses[pid] = replace(_solve_single_part(pid, gu, views, excl, hull_m, occ, base_bvh, b_min, b_max, B, mid_side, mirror, is_soft_part(pid, pg.sam_prompt), ren, device), split_bilateral=did_split)
+        poses[pid] = replace(_solve_single_part(pid, gu, views, excl, hull_m, occ, base_bvh, b_min, b_max, B, mid_side, mirror, pid not in rigid, ren, device), split_bilateral=did_split)
 
     posed_meshes: dict[str, Mesh] = {}
     for pid in grounding.part_order:

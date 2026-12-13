@@ -14,6 +14,10 @@ from rigfit.pipeline.flex import DEFAULT_FLEX, FLEX_MAX, FLEX_MIN, validate_flex
 
 
 def _cmd_assemble(args: argparse.Namespace) -> int:
+    parts = {scene_dir: {p.stem for p in (scene_dir / "parts_raw").glob("*.glb")} for scene_dir in args.scene_dirs}
+    if unknown := sorted(set(args.rigid).difference(*parts.values())):
+        raise ValueError(f"--rigid names no part of the scenes given: {unknown}")
+
     from rigfit.pipeline.common import NvDiffRenderer
     from rigfit.pipeline.pipeline import assemble_scene
 
@@ -30,6 +34,7 @@ def _cmd_assemble(args: argparse.Namespace) -> int:
                 output_mode=args.output_mode,
                 part_frame=args.part_frame,
                 flex=args.flex,
+                rigid=parts[scene_dir].intersection(args.rigid),
                 contact=args.contact,
             )
         )
@@ -163,10 +168,21 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="X",
         help=(
             "How freely the parts may be reshaped to match the concept views, as a multiple of the "
-            f"default ({FLEX_MIN:g}-{FLEX_MAX:g}, default {DEFAULT_FLEX:g}): strain costs that many times less "
-            "(soft parts bend, rigid parts only stretch as a whole), and with --contact Stage 5 may move "
-            "soft parts that many times farther. Raise it (e.g. 2) for a closer match; lower it to keep "
-            "shapes closer to the input."
+            f"default ({FLEX_MIN:g}-{FLEX_MAX:g}, default {DEFAULT_FLEX:g}): strain costs that many times less, "
+            "and with --contact Stage 5 may move the parts that many times farther. Raise it (e.g. 2) for a "
+            "closer match; lower it to keep shapes closer to the input."
+        ),
+    )
+    p_asm.add_argument(
+        "--rigid",
+        nargs="+",
+        action="extend",
+        default=[],
+        metavar="PART",
+        help=(
+            "Parts that must keep their shape, by file name in parts_raw/ without the extension "
+            "(e.g. --rigid helmet sword): they are only moved, turned and sized as a whole, never bent "
+            "or stretched. Every other part may bend to match the concept views."
         ),
     )
     p_asm.add_argument(

@@ -74,6 +74,9 @@ rigfit assemble my_character --out rigfit_out --critic
 # Optional: let the parts be reshaped further to match the views (default 1.0; see below)
 rigfit assemble my_character --out rigfit_out --flex 2
 
+# Optional: name the parts that must keep their exact shape (file names in parts_raw/, without .glb)
+rigfit assemble my_character --out rigfit_out --rigid helmet sword
+
 # Optional: also run the Stage 5 contact stage (fewer mesh crossings, a looser match to the views)
 rigfit assemble my_character --out rigfit_out --contact
 
@@ -100,9 +103,13 @@ Each scene writes to `<out>/<scene_name>/`:
 - **`local` (default):** Each `parts/<name>.glb` is centered at `(0, 0, 0)` in its local rigid frame; `assembly.json` stores the exact proper `SE(3)` transform (`scale = [1, 1, 1]`, `det(R) = +1`) to place it onto `base.glb`.
 - **`world`:** Each `parts/<name>.glb` stores final base-aligned world vertices directly; `assembly.json` records identity placement transforms alongside `world_pivot` and `world_orientation_quat_xyzw`.
 
+#### Rigid Parts (`--rigid`)
+
+Every part is reshaped to match the concept views: it is moved, turned and sized, and it bends, smoothly and as little as the views require. A part named with `--rigid` keeps its shape: it is only moved, turned and sized as a whole, never bent or stretched. Name a part by its file name in `parts_raw/` without the extension; a mirrored pair is named once. With several scenes in one call, each scene uses the names it has. `assembly.json` records the choice per part (`kinematic_class`, `deformed`).
+
 #### Deformation Budget (`--flex`)
 
-Stage 4b reshapes every part to match the concept views: soft parts (robes, cloaks, scarves) bend, rigid parts only stretch as a whole, and strain has a price. `--flex` divides that price. With `--contact`, Stage 5 also moves soft parts as far as needed to resolve intersections, within a budget: by default each vertex may move up to 3.8% of the base model's bounding-box diagonal (less on stiff shells); `--flex` scales that budget, the cage drift limit, and inversely the pull back to the input shape.
+Bending has a price, in proportion to the squared strain. `--flex` divides that price. With `--contact`, Stage 5 also moves the parts that are not rigid as far as needed to resolve intersections, within a budget: by default each vertex may move up to 3.8% of the base model's bounding-box diagonal (less on stiff shells); `--flex` scales that budget, the cage drift limit, and inversely the pull back to the input shape.
 
 - **`1.0` (default):** The default balance between fit and shape fidelity.
 - **Above 1 (e.g. `2`):** Use for a closer match to the views, or with `--contact` when an inner layer still pokes through an outer one, such as a robe collar showing through a scarf. Start with `1.5`–`2`: much higher values let shells crease visibly.
@@ -121,6 +128,7 @@ report = assemble_scene(
     output_mode="both",   # "assembled" | "parts" | "both"
     part_frame="local",   # "local" | "world"
     flex=1.0,             # how freely parts are reshaped, 0.25-4
+    rigid=("helmet",),    # parts that keep their exact shape
     contact=False,        # also run the Stage 5 contact stage
     run_critic=False,
     device="cuda",

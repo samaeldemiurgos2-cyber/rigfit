@@ -1,12 +1,11 @@
 """Deformation budget (``flex``), kept free of GPU imports so the CLI can validate it.
 
 ``flex`` sets how freely the parts may be reshaped. When they are reshaped to the pictures
-(Stage 4b), strain costs ``flex`` times less: soft parts bend further, rigid parts stretch further
-as a whole. When the contact stage runs (Stage 5), it scales how far soft (draped-shell) parts may
-move while intersections are resolved: the per-vertex displacement cap and the cage drift limit are
-multiplied by it, and the rest-anchor stiffness is divided by it; that stage never reshapes rigid
-parts. ``1.0`` is the default behaviour; raise it for a closer match, lower it to keep authored
-shapes closer to the input.
+(Stage 4b), strain costs ``flex`` times less: the parts bend further. When the contact stage runs
+(Stage 5), it scales how far the parts may move while intersections are resolved: the per-vertex
+displacement cap and the cage drift limit are multiplied by it, and the rest-anchor stiffness is
+divided by it. Neither stage reshapes the parts marked rigid. ``1.0`` is the default behaviour;
+raise it for a closer match, lower it to keep authored shapes closer to the input.
 """
 
 from __future__ import annotations

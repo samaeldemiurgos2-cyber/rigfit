@@ -45,20 +45,20 @@ Jointly refines all part transforms via differentiable silhouette, depth, and la
 - Deterministic Quality Gate checking tube-limb alignment and silhouette IoU, with automatic exclusion re-seeding and best-iterate rollback.
 
 ### Stage 4b — Reshape to the Concept Views (`reshape.py`)
-Moves, turns, grows and reshapes the posed parts until the scene, rendered through the calibrated cameras, shows what the concept views' label maps show. All parts are solved at once by gradient descent on antialiased label renders:
-- **Rigid parts:** Stretch as a whole (one symmetric strain per part), so what is straight stays straight; they may be mounted into the base.
-- **Soft parts:** Bend through one cubic B-spline lattice per part and stay outside the base.
+Moves, turns, grows and bends the posed parts until the scene, rendered through the calibrated cameras, shows what the concept views' label maps show. All parts are solved at once by gradient descent on antialiased label renders:
+- **Every part:** Bends through one cubic B-spline lattice per part and stays outside the base.
+- **Parts named with `--rigid`:** Keep their shape: they are only moved, turned and sized as a whole, and may be mounted into the base.
 - **Price of strain (`--flex`):** Stretching, shearing and bending cost in proportion to the squared strain; `--flex` divides the price.
 
 ### Stage 5 — Rigid-Preserving Contact Fitting & Export (`deform.py`, `export.py`, `vol_cage.py`, `warp_bvh.py`, `crossings.py`)
 The contact fitting runs only with `--contact`, between Stage 4b and Stage 5b. It resolves mesh-to-mesh intersections without crushing hard-surface geometry:
-- **Rigid parts:** Preserves exact rigid shape via symmetric `Sim(3)` micro-clearance against Warp GPU BVH signed distances.
-- **Hollow draped shells:** Adapts only colliding regions via a rest-anchored volumetric B-spline cage (`vol_cage.py`) followed by localized C++ `ipctk` exact edge/triangle crossing polish (`crossings.py`).
+- **Parts named with `--rigid`:** Preserves exact rigid shape via symmetric `Sim(3)` micro-clearance against Warp GPU BVH signed distances.
+- **All other parts:** Adapts only colliding regions via a rest-anchored volumetric B-spline cage (`vol_cage.py`) followed by localized C++ `ipctk` exact edge/triangle crossing polish (`crossings.py`).
 - **Deformation budget (`flex.py`, `--flex`, default 1.0, range 0.25–4):** Scales the shells' per-vertex displacement cap (3.8% of the base bounding-box diagonal at 1.0, down to 1.6% on stiff shells) and cage drift limit, and divides the rest-anchor weight by the same factor. Rigid parts are unaffected.
 - **Export (`export.py`, pure-Python CPU-safe):** Denormalizes every fitted part back to world space and writes either a single Khronos-validated modular `.glb` (`--output-mode assembled`), separated `base.glb` + `parts/<name>.glb` files with a glTF 2.0 `SE(3)` placement manifest `assembly.json` (`--output-mode parts`, supporting `--part-frame local|world`), or both (`--output-mode both`), preserving the original base skeleton, inverse-bind matrices, animations, and PBR materials.
 
 ### Stage 5b — Layer Order (`reshape.py`)
-Puts stacked layers in the order the concept views show. Along every camera ray, the soft surfaces lying on the part a view shows there, or with it on the ground (the base and the rigid parts), are sorted a small margin apart, and the part shown comes to the front. Only soft parts move. They stay out of the ground, except under a rigid part that a view shows lying on the ground closer than that margin: there they go under the rigid part.
+Puts stacked layers in the order the concept views show. Along every camera ray, the surfaces lying on the part a view shows there, or with it on the ground (the base and the parts named with `--rigid`), are sorted a small margin apart, and the part shown comes to the front. Rigid parts do not move. The others stay out of the ground, except under a rigid part that a view shows lying on the ground closer than that margin: there they go under the rigid part.
 
 ### Optional Stage 6 — VLM Visual Critic (`critic.py`)
 Enabled with `--critic`: renders the assembled turnaround and inspects per-part chirality and orientation, triggering targeted re-solve passes only when a repair strictly improves the critique score.
