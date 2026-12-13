@@ -24,6 +24,17 @@ def _model(device: str):
 
 
 @torch.no_grad()
+def patches(images: torch.Tensor) -> torch.Tensor:
+    """(N, g, g, C) the features, of length one, of the g x g patches of images (N, 3, H, W) from 0 to 1."""
+    model, mean, std, size = _model(str(images.device))
+    images = F.interpolate(images, size=(size, size), mode="bilinear", antialias=True, align_corners=False) if images.shape[-2:] != (size, size) else images
+    with torch.autocast(images.device.type, dtype=torch.float16, enabled=images.is_cuda):
+        found = model.forward_features((images - mean) / std)[:, model.num_prefix_tokens :]
+    side = int(found.shape[1] ** 0.5)
+    return F.normalize(found.float(), dim=-1).unflatten(1, (side, side))
+
+
+@torch.no_grad()
 def resemblance(pictures: torch.Tensor, masks: torch.Tensor, shown: torch.Tensor) -> torch.Tensor:
     """(K,) how much each of K renderings of the scene (K, V, H, W, 3) looks like the pictures (V, H, W, 3) where those show a part: masks (V, H, W).
 
@@ -31,7 +42,7 @@ def resemblance(pictures: torch.Tensor, masks: torch.Tensor, shown: torch.Tensor
     is as alike as the most similar of the nine rendered patches at and around its place, by the cosine between their features: a part that sits a little
     off still shows the same. The answer is the mean over all patches of all pictures, by how much of each patch the part covers; zero if no picture shows it.
     """
-    model, mean, std, size = _model(str(pictures.device))
+    size = _model(str(pictures.device))[-1]
     total, weight = pictures.new_zeros(shown.shape[0]), pictures.new_zeros(())
     for picture, mask, drawn in zip(pictures, masks, shown.unbind(1)):
         ys, xs = torch.where(mask)
@@ -41,13 +52,11 @@ def resemblance(pictures: torch.Tensor, masks: torch.Tensor, shown: torch.Tensor
         half = ROOM * max((x1 - x0) / width, (y1 - y0) / height)
         square = F.affine_grid(pictures.new_tensor([[[half, 0.0, (x0 + x1) / width - 1.0], [0.0, half, (y0 + y1) / height - 1.0]]]), (1, 1, size, size), align_corners=False)
         images = F.grid_sample(torch.cat([picture[None], drawn]).permute(0, 3, 1, 2), square.expand(len(drawn) + 1, -1, -1, -1), padding_mode="border", align_corners=False)
-        with torch.autocast(pictures.device.type, dtype=torch.float16, enabled=pictures.is_cuda):
-            patches = model.forward_features((images - mean) / std)[:, model.num_prefix_tokens :]
-        patches = F.normalize(patches.float(), dim=-1)
-        side = int(patches.shape[1] ** 0.5)
+        seen = patches(images)
+        side = seen.shape[1]
         covered = F.adaptive_avg_pool2d(F.grid_sample(mask[None, None].float(), square, align_corners=False), side).flatten()
-        around = F.pad(patches[1:].unflatten(1, (side, side)), (0, 0, 1, 1, 1, 1))
-        alike = torch.stack([(around[:, i : i + side, j : j + side].flatten(1, 2) * patches[:1]).sum(-1) for i in range(3) for j in range(3)]).amax(0)
+        around = F.pad(seen[1:], (0, 0, 1, 1, 1, 1))
+        alike = torch.stack([(around[:, i : i + side, j : j + side].flatten(1, 2) * seen[:1].flatten(1, 2)).sum(-1) for i in range(3) for j in range(3)]).amax(0)
         total += (alike * covered).sum(1)
         weight += covered.sum()
     return total / weight.clamp(min=1e-6)

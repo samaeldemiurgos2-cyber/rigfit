@@ -6,9 +6,10 @@ Assemble unplaced 3D part meshes (from Tripo3D, Hunyuan3D, Meshy, or artist expo
 
 - **Python 3.11+**
 - **NVIDIA CUDA GPU** (8+ GB VRAM recommended) for Stages 1–5
-- **`GEMINI_API_KEY`** environment variable for Stage 2 semantic multi-view grounding (and optional `--critic` Stage 6 check)
-- **`FAL_KEY`** (optional) for hosted SAM 3.1 masks, about one cent per part and view. Without it SAM 2.1 runs on your GPU
-- **Internet on the first run**, to download the DINOv2 weights (about 350 MB) and, without `FAL_KEY`, the SAM 2.1 weights (about 900 MB), cached by Hugging Face Hub afterwards
+- **`GEMINI_API_KEY`** (optional, strongly recommended): Gemini finds the parts in the views, in one call per scene. Without it they are found by what they look like, on your GPU: free, and no picture leaves your machine, but 3 of 43 parts were not found at all ([comparison](#gemini-models))
+- **`FAL_KEY`** (optional, recommended) for hosted SAM 3.1 masks, about one cent per part and view. Without it SAM 2.1 runs on your GPU. It is used together with Gemini only
+- A key that is set is used: if its service fails, the run stops and says why
+- **Internet on the first run**, to download the DINOv2 weights (about 350 MB) and, unless both keys are set, the SAM 2.1 weights (about 900 MB), cached by Hugging Face Hub afterwards
 
 > **Lightweight CPU install:** `pip install -e .` installs the pure-Python GLB/OBJ codecs and `rigfit inspect` without pulling PyTorch or CUDA dependencies.
 
@@ -85,6 +86,10 @@ rigfit assemble my_character --out rigfit_out --contact
 # Optional: if the views show the base with other proportions than its model, change the views instead of the model ("none": neither)
 rigfit assemble my_character --out rigfit_out --warp image
 
+# Optional: another Gemini model (see below), or none at all
+rigfit assemble my_character --out rigfit_out --gemini-model gemini-3.8-flash
+rigfit assemble my_character --out rigfit_out --gemini-model none
+
 # Optional: take the settings from a file (see below)
 rigfit assemble my_character --out rigfit_out --config my_character.yaml
 
@@ -100,6 +105,7 @@ On the command line settings are grouped by what they do; in a YAML (or JSON) fi
 ```yaml
 warp: model              # what gives way where the views show other proportions: model, image, none
 contact: false
+gemini_model: null       # gemini-4-neon if GEMINI_API_KEY is set, else none; or a model's name; or none
 output_mode: assembled   # assembled, parts, both
 part_frame: local        # local, world
 parts:
@@ -108,6 +114,30 @@ parts:
 ```
 
 What the file leaves out keeps its default, and what is given on the command line comes before the file. Every run writes the settings it used, for every part, to `config.yaml` in its output folder: change that one and pass it back with `--config`.
+
+### Gemini models
+
+Any Gemini model that takes pictures can be named with `--gemini-model`. These were tried (December 2026, one answer per scene):
+
+| Rank | Model | Box match |
+|---|---|---|
+| 1 | `gemini-4-neon` (default) | 0.89 |
+| 2 | `gemini-4-carbon` | 0.88 |
+| 3 | `gemini-3.8-flash` | 0.88 |
+| 4 | `gemini-3.1-pro-preview` | 0.86 |
+| 5 | `gemini-4-hydrogen` | 0.84 |
+
+Box match: how well its boxes overlap the true extent of the parts (IoU, mean over the ten scenes all of them answered). The first three are close enough that their order may change from run to run; `gemini-3.8-flash` was the cheapest of the five.
+
+What the masks made from it are worth, compared with our best ones (IoU per part, mean over eleven scenes with 43 parts):
+
+| | Match | Parts not found |
+|---|---|---|
+| Gemini and SAM 3.1 | 0.92 | 0 |
+| Gemini and SAM 2.1 | 0.84 | 0 |
+| `--gemini-model none` | 0.70 | 3 |
+
+Without Gemini four of the eleven scenes were about as good as with it. It fails where a part looks like what it covers, such as face armour on a horse.
 
 ### Outputs
 

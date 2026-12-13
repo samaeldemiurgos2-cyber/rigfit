@@ -100,14 +100,50 @@ def post_json(url: str, headers: dict, body: dict, who: str) -> dict:
     raise AssertionError
 
 
-def _ask_local(pictures: Mapping[str, np.ndarray], regions: Sequence[Region], device: str) -> list[list[tuple[np.ndarray, float]]]:
-    import torch
-
+def _local_model(device: str):
     try:
         from transformers import Sam2Model, Sam2Processor
     except ImportError as exc:
-        raise RuntimeError(f"no masks: set {' or '.join(v for names in PROVIDERS.values() for v in names)} for hosted SAM 3.1, or install transformers for SAM 2.1 on this machine") from exc
-    processor, model = Sam2Processor.from_pretrained(LOCAL_MODEL), Sam2Model.from_pretrained(LOCAL_MODEL).to(device).eval()
+        raise RuntimeError("SAM 2.1 on this machine needs transformers: pip install transformers") from exc
+    return Sam2Processor.from_pretrained(LOCAL_MODEL), Sam2Model.from_pretrained(LOCAL_MODEL).to(device).eval()
+
+
+def pieces(pictures: Mapping[str, np.ndarray], shown: Mapping[str, np.ndarray], device: str = "cuda", grid: int = 48) -> dict[str, list]:
+    """The pieces SAM 2.1 cuts each picture's subject into (boolean tensors, as large as its mask ``shown``), asked at a grid of points on it.
+    They may lie in one another; of nearly the same one, the surest is kept."""
+    import torch
+    import torch.nn.functional as F
+
+    (processor, model), out = _local_model(device), {}
+    at = (np.arange(grid) + 0.5) / grid
+    with torch.inference_mode():
+        for view, picture in pictures.items():
+            (h, w), (rows, columns) = picture.shape[:2], shown[view].shape
+            seen = processor(images=Image.fromarray(picture), return_tensors="pt").to(device)
+            features, on, found = model.get_image_embeddings(seen["pixel_values"]), torch.tensor(shown[view], device=device), []
+            points = [[x * w, y * h] for y in at for x in at if shown[view][int(y * rows), int(x * columns)]]
+            for i in range(0, len(points), 64):
+                some = points[i : i + 64]
+                prompt = processor(original_sizes=seen["original_sizes"], input_points=[[[p] for p in some]], input_labels=[[[1]] * len(some)], return_tensors="pt").to(device)
+                answer = model(image_embeddings=features, input_points=prompt["input_points"], input_labels=prompt["input_labels"], multimask_output=True)
+                logits, score = answer.pred_masks[0].flatten(0, 1).float(), answer.iou_scores[0].flatten()
+                steady = (logits > 1).sum((1, 2)) / (logits > -1).sum((1, 2)).clamp(min=1)  # how little the mask depends on where it is cut off
+                good = (score > 0.75) & (steady > 0.85)
+                if good.any():
+                    found += zip(score[good].tolist(), F.interpolate(logits[good][:, None], (rows, columns), mode="bilinear")[:, 0] > 0)
+            kept: list = []
+            for _, mask in sorted(found, key=lambda f: -f[0]):
+                mask = mask & on
+                if mask.sum() > 60 and not any((mask & k).sum() > 0.85 * (mask | k).sum() for k in kept):
+                    kept.append(mask)
+            out[view] = kept
+    return out
+
+
+def _ask_local(pictures: Mapping[str, np.ndarray], regions: Sequence[Region], device: str) -> list[list[tuple[np.ndarray, float]]]:
+    import torch
+
+    processor, model = _local_model(device)
     answers: list[list[tuple[np.ndarray, float]]] = [[] for _ in regions]
     with torch.inference_mode():
         for view, picture in pictures.items():

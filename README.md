@@ -79,8 +79,19 @@ git clone https://github.com/weilueluo/rigfit.git
 cd rigfit
 pip install -e ".[gpu]"
 pip install --no-build-isolation git+https://github.com/NVlabs/nvdiffrast.git
-export GEMINI_API_KEY="your-key"
+export GEMINI_API_KEY="your-key"  # strongly recommended: finds the parts in the views
+export FAL_KEY="your-key"         # recommended: SAM 3.1 masks instead of SAM 2.1 on your GPU
 ```
+
+Neither key is required, but both make the result better. How well the pixels of each part are found (IoU with our best masks, 11 scenes):
+
+| Gemini | SAM | Match | Parts not found |
+|---|---|---|---|
+| **yes** | **3.1 (`FAL_KEY`)** | **0.92** | 0 of 43 |
+| yes | 2.1 (local) | 0.84 | 0 of 43 |
+| no | 2.1 (local) | 0.70 | 3 of 43 |
+
+`--gemini-model` chooses the model; [the quickstart ranks them](docs/quickstart.md#gemini-models).
 
 ### Run
 

@@ -16,7 +16,7 @@ from rigfit.pipeline.deform import deform_contact_parts
 from rigfit.pipeline.freedom import affine as affine_setting
 from rigfit.pipeline.freedom import deform as deform_setting
 from rigfit.pipeline.freedom import per_part
-from rigfit.pipeline.grounding import GEMINI, ground_parts_in_concepts
+from rigfit.pipeline.grounding import ground_parts_in_concepts
 from rigfit.pipeline.reshape import aim_views, decide_labels, reshape_parts, stack_parts
 from rigfit.pipeline.solve_pose import solve_stages3_4, twin_name
 from rigfit.pipeline.warp import needed, stretch_asset, stretch_pictures
@@ -24,7 +24,7 @@ from rigfit.pipeline.warp import needed, stretch_asset, stretch_pictures
 
 def assemble_scene(scene_dir: str | Path, out_dir: str | Path, *, ren: C.NvDiffRenderer | None = None, device: str = "cuda",
                    output_mode: str = "assembled", part_frame: str = "local", affine: bool | Mapping[str, bool] = True, deform: float | Mapping[str, float] = 1.0,
-                   img_size: int = 512, gemini_model: str = GEMINI, cache_dir: str | Path | None = None, contact: bool = False, warp: str = "model", **_: object) -> dict:
+                   img_size: int = 512, gemini_model: str | None = None, cache_dir: str | Path | None = None, contact: bool = False, warp: str = "model", **_: object) -> dict:
     """Run the Nuclear Minimalist RigFit assembly pipeline.
 
     The cameras are aimed at the base by the pictures' label maps (Stage 2b). The posed parts are reshaped
@@ -34,7 +34,8 @@ def assemble_scene(scene_dir: str | Path, out_dir: str | Path, *, ren: C.NvDiffR
     may change, ``deform`` how freely it deforms beyond that (0: never, 1: the default, up to 4). Each is one
     value for all parts, or a mapping from part names (file stems in ``parts_raw``). With both at 0 a part
     is only moved, turned and sized as a whole. Where the pictures show the base with other proportions than
-    it has, ``warp`` says what gives way: the base ``model`` (the default), the ``image``, or ``none``.
+    it has, ``warp`` says what gives way: the base ``model`` (the default), the ``image``, or ``none``. ``gemini_model`` is
+    asked where the pictures show the parts: None is the best known if there is a key for it, "none" does without.
     """
     if warp not in WARPS:
         raise ValueError(f"warp must be one of {WARPS}, got {warp!r}")
@@ -52,7 +53,7 @@ def assemble_scene(scene_dir: str | Path, out_dir: str | Path, *, ren: C.NvDiffR
     t0 = time.perf_counter()
     views = calibrate_base_to_concepts(base_gpu, concepts, up_v, fwd_v, ren, img_size=img_size, device=device)
     t_s1, t0 = time.perf_counter() - t0, time.perf_counter()
-    grounding = ground_parts_in_concepts(views, concepts, parts_raw, part_gpus, ren, cache_dir=Path(cache_dir) if cache_dir is not None else (odir / "cache"), gemini_model=gemini_model, device=device)
+    grounding = ground_parts_in_concepts(views, concepts, parts_raw, part_gpus, base_gpu, ren, cache_dir=Path(cache_dir) if cache_dir is not None else (odir / "cache"), gemini_model=gemini_model, device=device)
     t_s2, t0 = time.perf_counter() - t0, time.perf_counter()
     views, aimed = aim_views(base_gpu, views, grounding, ren, device=device)
     axes, changed = np.stack([C.unit(np.cross(up_v, fwd_v)), C.unit(up_v), C.unit(fwd_v)], 1), None
@@ -91,6 +92,6 @@ def assemble_scene(scene_dir: str | Path, out_dir: str | Path, *, ren: C.NvDiffR
               "stage2b_s": round(t_s2b, 3), "stage3_4_s": round(t_s34, 3), "stage4b_s": round(t_s4b, 3), "stage5_s": round(t_s5, 3), "total_s": round(time.perf_counter() - t_total, 3),
               "stage2b": aimed, "stage4b": reshaped, "stage5": stage5, "stage5b": stacked, "crossings_before": stage5.get("crossings_before", -1), "crossings_after": stage5.get("crossings_after", -1),
               "parts": {k: {"scale": p.scale.tolist(), "translation": p.translation.tolist(), "mirror_pair": p.mirror_pair} for k, p in poses.items()}}
-    save_config(odir / "config.yaml", {"warp": warp, "contact": contact, "output_mode": output_mode, "part_frame": part_frame}, {p: {"affine": affine[p], "deform": deform[p]} for p in affine})
+    save_config(odir / "config.yaml", {"warp": warp, "contact": contact, "gemini_model": gemini_model, "output_mode": output_mode, "part_frame": part_frame}, {p: {"affine": affine[p], "deform": deform[p]} for p in affine})
     (odir / "report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     return report

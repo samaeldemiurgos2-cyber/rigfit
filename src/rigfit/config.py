@@ -2,6 +2,7 @@
 
     warp: model            # where the pictures show the base with other proportions: change the model, the image, or none
     contact: false
+    gemini_model: null     # gemini-4-neon if there is a key for it; another model's name; or none
     output_mode: assembled
     part_frame: local
     parts:
@@ -36,8 +37,14 @@ def _one_of(*allowed: object):
     return check
 
 
+def _name_or_null(value: object) -> str | None:
+    if value is not None and not (isinstance(value, str) and value):
+        raise ValueError(f"must be a model's name, none, or null, got {value!r}")
+    return value
+
+
 # every setting: its default, and what checks a value
-SCENE = {"warp": ("model", _one_of(*WARPS)), "contact": (False, _one_of(False, True)), "output_mode": ("assembled", _one_of(*VALID_OUTPUT_MODES)), "part_frame": ("local", _one_of(*VALID_PART_FRAMES))}
+SCENE = {"warp": ("model", _one_of(*WARPS)), "contact": (False, _one_of(False, True)), "gemini_model": (None, _name_or_null), "output_mode": ("assembled", _one_of(*VALID_OUTPUT_MODES)), "part_frame": ("local", _one_of(*VALID_PART_FRAMES))}
 PART = {"affine": (True, affine), "deform": (1.0, deform)}
 
 
