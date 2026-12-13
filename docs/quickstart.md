@@ -7,7 +7,8 @@ Assemble unplaced 3D part meshes (from Tripo3D, Hunyuan3D, Meshy, or artist expo
 - **Python 3.11+**
 - **NVIDIA CUDA GPU** (8+ GB VRAM recommended) for Stages 1–5
 - **`GEMINI_API_KEY`** environment variable for Stage 2 semantic multi-view grounding (and optional `--critic` Stage 6 check)
-- **Internet on the first run**, to download the DINOv2 weights (about 350 MB, cached by Hugging Face Hub afterwards)
+- **`FAL_KEY`** (optional) for hosted SAM 3.1 masks, about one cent per part and view. Without it SAM 2.1 runs on your GPU
+- **Internet on the first run**, to download the DINOv2 weights (about 350 MB) and, without `FAL_KEY`, the SAM 2.1 weights (about 900 MB), cached by Hugging Face Hub afterwards
 
 > **Lightweight CPU install:** `pip install -e .` installs the pure-Python GLB/OBJ codecs and `rigfit inspect` without pulling PyTorch or CUDA dependencies.
 
@@ -17,7 +18,7 @@ Assemble unplaced 3D part meshes (from Tripo3D, Hunyuan3D, Meshy, or artist expo
 git clone https://github.com/weilueluo/rigfit.git
 cd rigfit
 
-# Install RigFit with GPU pipeline dependencies (PyTorch, DINOv2, SAM 2, Warp, ipctk)
+# Install RigFit with GPU pipeline dependencies (PyTorch, DINOv2, SAM 2.1, Warp)
 pip install -e ".[gpu]"
 
 # Install NVIDIA nvdiffrast (separate non-commercial research license)
@@ -81,10 +82,32 @@ rigfit assemble my_character --out rigfit_out --deform cape=3 belt=0 sword=0 --a
 # Optional: also run the Stage 5 contact stage (fewer mesh crossings, a looser match to the views)
 rigfit assemble my_character --out rigfit_out --contact
 
+# Optional: if the views show the base with other proportions than its model, change the views instead of the model ("none": neither)
+rigfit assemble my_character --out rigfit_out --warp image
+
+# Optional: take the settings from a file (see below)
+rigfit assemble my_character --out rigfit_out --config my_character.yaml
+
 # Inspect any GLB/OBJ mesh or a RigFit assembly.json manifest
 rigfit inspect rigfit_out/my_character/my_character_assembled.glb
 rigfit inspect rigfit_out/my_character/assembly.json
 ```
+
+### Settings in a file
+
+On the command line settings are grouped by what they do; in a YAML (or JSON) file they are grouped by part:
+
+```yaml
+warp: model              # what gives way where the views show other proportions: model, image, none
+contact: false
+output_mode: assembled   # assembled, parts, both
+part_frame: local        # local, world
+parts:
+  cloak: {affine: true, deform: 3}
+  hat: {affine: false, deform: 0}
+```
+
+What the file leaves out keeps its default, and what is given on the command line comes before the file. Every run writes the settings it used, for every part, to `config.yaml` in its output folder: change that one and pass it back with `--config`.
 
 ### Outputs
 

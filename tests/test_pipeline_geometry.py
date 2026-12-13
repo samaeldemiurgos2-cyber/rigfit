@@ -17,7 +17,7 @@ def _require_torch() -> None:
 
 def test_zero_banned_external_dependencies_across_src() -> None:
     """Verify ZERO imports of removed heavyweight dependencies anywhere in src/rigfit/."""
-    banned = {"cv2", "transformers", "huggingface_hub", "ipctk", "fast_simplification", "fal_client", "google"}  # timm is back: features.py
+    banned = {"cv2", "huggingface_hub", "ipctk", "fast_simplification", "fal_client", "google"}  # timm is back: features.py; so is transformers: segment.py, only where no hosted SAM is set up
     src_root = Path(__file__).resolve().parent.parent / "src" / "rigfit"
     found: list[tuple[str, str]] = []
     for p in src_root.rglob("*.py"):
@@ -114,18 +114,14 @@ def test_transform_mesh_aniso_tangent_and_scene_normalization() -> None:
     assert np.allclose(norm.denormalize_mesh(bn).vertices, big.vertices, atol=1e-6)
 
 
-def test_detect_points_are_yx_and_lab_palette() -> None:
+def test_detect_points_are_yx() -> None:
     _require_torch()
-    from rigfit.pipeline.common import rgb_to_lab_np
     from rigfit.pipeline.grounding import _detect_points_are_yx
 
     raw_yx = {"parts": {"PART_1": {"views": {"front": [{"box_2d": [100, 700, 300, 900], "pos_points": [[150, 780], [220, 840]]}]}}}}
     raw_xy = {"parts": {"PART_1": {"views": {"front": [{"box_2d": [100, 700, 300, 900], "pos_points": [[780, 150], [840, 220]]}]}}}}
     assert _detect_points_are_yx(raw_yx) is True
     assert _detect_points_are_yx(raw_xy) is False
-
-    lab = rgb_to_lab_np(np.array([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]], dtype=np.float32))
-    assert lab[0, 1] > 40.0 and lab[1, 1] < -40.0 and lab[2, 2] < -40.0
 
 
 def test_rotation_bank_48_and_stage5_topo_order_and_uv_welding() -> None:

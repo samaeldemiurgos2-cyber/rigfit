@@ -279,12 +279,15 @@ def descend(params: list[torch.Tensor], cost: Callable[[int], torch.Tensor]) -> 
     return max(float((k - b).abs().max()) for k, b in zip(kept, began)) / reach
 
 
-def aim(base: tuple[torch.Tensor, torch.Tensor], cameras: Sequence, labels: np.ndarray, ctx=None, device: str = "cuda") -> tuple[list, dict]:
+def aim(base: tuple[torch.Tensor, torch.Tensor], cameras: Sequence, labels: np.ndarray, ctx=None, device: str = "cuda", axes: np.ndarray | None = None) -> tuple[list, dict]:
     """The cameras, each moved and all brought to one size, to where the bare base covers the pixels the pictures give
     the base and none of those that show nothing; and what was measured on the way.
 
     Where a picture shows a part the base cannot be seen, so those pixels do not count. The pictures show one thing:
     one size is found for all of them, from all of them. base, labels as for reshape().
+    With ``axes`` (3, 3), the directions in its columns, which the cameras must look along, the base may also
+    have other proportions than in the pictures: the report's ``stretch`` says how much longer along each axis it
+    should be, the size of the whole left to the cameras (and an axis no camera sees across left as it is).
     """
     ctx = ctx or dr.RasterizeCudaContext(device=device)
     verts, faces = base[0].to(device).float(), base[1].to(device).int()
@@ -294,10 +297,12 @@ def aim(base: tuple[torch.Tensor, torch.Tensor], cameras: Sequence, labels: np.n
     area, began = want.sum().clamp(min=1.0), time.perf_counter()
     size = float(np.exp(np.mean([np.log(c.px_per_m) for c in cameras])))
     clip0 = Cameras([replace(c, px_per_m=size) for c in cameras], device)(verts)[0]
-    shifts, grown = torch.zeros(len(cameras), 2, requires_grad=True), torch.zeros((), requires_grad=True)  # to the right and down, in half pictures; log
+    across = np.ones((len(cameras), 2, 1)) if axes is None else np.abs(np.stack([np.stack([c.right, c.up]) for c in cameras]) @ axes).round()  # which growth each picture shows to the right, and down
+    across = torch.tensor(across, dtype=torch.float32)
+    shifts, grown = torch.zeros(len(cameras), 2, requires_grad=True), torch.zeros(across.shape[-1], requires_grad=True)  # to the right and down, in half pictures; log
 
     def off(_=None):
-        clip = torch.cat([clip0[..., :2] * torch.exp(grown).to(device) + shifts.to(device)[:, None], clip0[..., 2:]], -1)
+        clip = torch.cat([clip0[..., :2] * torch.exp(across @ grown).to(device)[:, None] + shifts.to(device)[:, None], clip0[..., 2:]], -1)
         rast, _ = dr.rasterize(ctx, clip, faces, resolution=[RESOLUTION, RESOLUTION])
         there = dr.antialias((rast[..., 3:] > 0).float(), rast, clip, faces).permute(0, 3, 1, 2)
         return apart(there * free, want).sum() / area
@@ -307,11 +312,14 @@ def aim(base: tuple[torch.Tensor, torch.Tensor], cameras: Sequence, labels: np.n
     descents = 1
     while descend([shifts, grown], off) > 0.5:  # the steps ran out under way: on from there (the cameras come from the bare base fitted to the whole subject)
         descents += 1
-    size *= grown.exp().item()
+    grown, known = grown.detach(), across.sum((0, 1)) > 0
+    even = grown[known].mean()
+    size *= even.exp().item()
     out = [replace(c, px_per_m=size, center_3d=(c.center_3d + 0.5 * c.img_size / size * (down * c.up - right * c.right)).astype(np.float32))
            for c, (right, down) in zip(cameras, shifts.detach().numpy().astype(np.float64))]
     with torch.no_grad():
-        return out, {"before": round(before, 4), "after": round(off().item(), 4), "px_per_m": round(size, 2), "descents": descents, "seconds": round(time.perf_counter() - began, 2)}
+        return out, {"before": round(before, 4), "after": round(off().item(), 4), "px_per_m": round(size, 2), "descents": descents, "seconds": round(time.perf_counter() - began, 2),
+                     "stretch": torch.where(known, grown - even, 0.0).exp().tolist()}
 
 
 def mirrored(v, plane):
@@ -485,11 +493,11 @@ def _pictures(views: dict, grounding) -> tuple[list, np.ndarray]:
     return [views[vn].cam for vn in names], np.stack([grounding.label_maps[vn] for vn in names])
 
 
-def aim_views(base_gpu: C.GpuMesh, views: dict, grounding, ren: C.NvDiffRenderer, device: str = "cuda") -> tuple[dict, dict]:
-    """Stage 2b: the views, their cameras aimed at the base by the pictures' label maps."""
+def aim_views(base_gpu: C.GpuMesh, views: dict, grounding, ren: C.NvDiffRenderer, device: str = "cuda", axes: np.ndarray | None = None) -> tuple[dict, dict]:
+    """Stage 2b: the views, their cameras aimed at the base by the pictures' label maps (and with ``axes`` the base's proportions there, see aim())."""
     names = [vn for vn in C.CARDINAL_VIEWS if vn in views and vn in grounding.label_maps]
     labels = np.stack([np.where(grounding.label_maps[vn] > 0, grounding.label_maps[vn], np.where(views[vn].fg, 0, -1)) for vn in names])
-    cams, report = aim((base_gpu.verts_proxy, base_gpu.faces_proxy), [views[vn].cam for vn in names], labels, ren.ctx, device)
+    cams, report = aim((base_gpu.verts_proxy, base_gpu.faces_proxy), [views[vn].cam for vn in names], labels, ren.ctx, device, axes)
     return {**views, **{vn: replace(views[vn], cam=cam, **seen) for vn, cam, seen in zip(names, cams, see_base(base_gpu, cams, ren))}}, report
 
 

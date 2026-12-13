@@ -10,21 +10,27 @@ from pathlib import Path
 
 from rigfit import __version__
 from rigfit.codecs import GltfCodec, StaticMeshCodec
+from rigfit.config import PART, SCENE, WARPS, load_config
 from rigfit.pipeline.export import VALID_OUTPUT_MODES, VALID_PART_FRAMES
 from rigfit.pipeline.freedom import DEFORM_MAX, affine, deform
 
 
 def _cmd_assemble(args: argparse.Namespace) -> int:
+    config = load_config(args.config) if args.config else {"parts": {}}
     parts = {scene_dir: {p.stem for p in (scene_dir / "parts_raw").glob("*.glb")} for scene_dir in args.scene_dirs}
-    for setting in ("affine", "deform"):
+    if unknown := sorted(set(config["parts"]).difference(*parts.values())):
+        raise ValueError(f"{args.config}: no part of the scenes given: {unknown}")
+    for setting in PART:
         named = {name for name, _ in getattr(args, setting) if name}
         if unknown := sorted(named.difference(*parts.values())):
             raise ValueError(f"--{setting} names no part of the scenes given: {unknown}")
 
-    def settings(given: list[tuple[str, object]], scene_dir: Path) -> dict[str, object]:
-        """Every part's value: its own, or else the one given for all parts, or else 1."""
-        values = dict(given)
-        return {p: values.get(p, values.get("", 1)) for p in parts[scene_dir]}
+    def part_settings(name: str, scene_dir: Path) -> dict[str, object]:
+        """Every part's value: its own on the command line, or else the one for all parts there, or else the config file's, or else the default."""
+        values = dict(getattr(args, name))
+        return {p: values.get(p, values.get("", config["parts"].get(p, {}).get(name, PART[name][0]))) for p in parts[scene_dir]}
+
+    scene = {name: config.get(name, default) if getattr(args, name) is None else getattr(args, name) for name, (default, _) in SCENE.items()}
 
     from rigfit.pipeline.common import NvDiffRenderer
     from rigfit.pipeline.pipeline import assemble_scene
@@ -39,17 +45,14 @@ def _cmd_assemble(args: argparse.Namespace) -> int:
                 out_dir,
                 ren=ren,
                 device=args.device,
-                output_mode=args.output_mode,
-                part_frame=args.part_frame,
-                affine=settings(args.affine, scene_dir),
-                deform=settings(args.deform, scene_dir),
-                contact=args.contact,
+                **scene,
+                **{name: part_settings(name, scene_dir) for name in PART},
             )
         )
 
     print("\n==================== RIGFIT SUMMARY ====================")
     for res in results:
-        cross = f"cross: {res['crossings_before']:6d} -> {res['crossings_after']:5d} | " if args.contact else ""
+        cross = f"cross: {res['crossings_before']:6d} -> {res['crossings_after']:5d} | " if scene["contact"] else ""
         print(f"  {res['pair']:30s} | {cross}mode: {res.get('output_mode', 'assembled'):9s} | time: {res['total_s']:5.1f}s")
     return 0
 
@@ -158,9 +161,17 @@ def build_parser() -> argparse.ArgumentParser:
         help="Output root directory (each scene writes to <out>/<scene_name>/).",
     )
     p_asm.add_argument(
+        "--config",
+        type=Path,
+        metavar="FILE",
+        help=(
+            "A YAML or JSON file with the settings below, every part's own under 'parts'. What is given on the command "
+            "line comes before it. Each run writes the one it used to <out>/<scene_name>/config.yaml."
+        ),
+    )
+    p_asm.add_argument(
         "--output-mode",
         choices=VALID_OUTPUT_MODES,
-        default="assembled",
         help=(
             "Output format: 'assembled' writes one merged GLB (default), "
             "'parts' writes base.glb + parts/<name>.glb + assembly.json, "
@@ -170,7 +181,6 @@ def build_parser() -> argparse.ArgumentParser:
     p_asm.add_argument(
         "--part-frame",
         choices=VALID_PART_FRAMES,
-        default="local",
         help=(
             "Vertex frame for separated part GLBs when --output-mode is 'parts' or 'both': "
             "'local' centers each part at its own origin and stores SE(3) placement in assembly.json (default), "
@@ -205,8 +215,16 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_asm.add_argument("--flex", dest="deform", type=_per_part_arg(deform), nargs=1, action="extend", help="The old name of --deform.")
     p_asm.add_argument(
+        "--warp",
+        choices=WARPS,
+        help=(
+            "What gives way where the pictures show the base with other proportions than its model has (longer, wider, "
+            "deeper): the base 'model' (default), its skeleton with it, the 'image', or 'none'. A base that fits is left alone."
+        ),
+    )
+    p_asm.add_argument(
         "--contact",
-        action="store_true",
+        action=argparse.BooleanOptionalAction,
         help=(
             "Also run the crossing-gated contact stage (Stage 5) after the parts are reshaped: "
             "fewer mesh crossings, a looser match to the concept views (off by default)."

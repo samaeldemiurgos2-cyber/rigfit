@@ -15,8 +15,21 @@ from rigfit.pipeline import common as C
 CalibratedConceptView = make_dataclass(
     "CalibratedConceptView",
     ["name", "rgb", "rgb_t", "fg", "fg_t", "sdf_out", "sdf_out_t", "cam", "base_rgb", "base_alpha", "base_depth"],
-    namespace={"warp_mask_to_base": lambda self, mask: np.asarray(mask, dtype=bool).copy()},
 )
+
+def picture(rgb: np.ndarray, fg: np.ndarray, device: str) -> dict:
+    """What a view holds of its picture (S, S, 3) and of where that shows something (S, S)."""
+    sdf = (distance_transform_edt(~fg) - distance_transform_edt(fg)).astype(np.float32)
+    return {"rgb": rgb, "rgb_t": torch.tensor(rgb.astype(np.float32) / 255.0, device=device), "fg": fg, "fg_t": torch.tensor(fg.astype(np.float32), device=device), "sdf_out": sdf, "sdf_out_t": torch.tensor(sdf, device=device)}
+
+def square(rgb: np.ndarray) -> np.ndarray:
+    """The picture in the middle of a square of the colour of its edge."""
+    if (h := rgb.shape[0]) == (w := rgb.shape[1]):
+        return rgb
+    side = max(w, h)
+    out = np.full((side, side, 3), np.median(np.concatenate([rgb[0], rgb[-1], rgb[:, 0], rgb[:, -1]], 0), 0), dtype=np.uint8)
+    out[(side - h) // 2 : (side - h) // 2 + h, (side - w) // 2 : (side - w) // 2 + w] = rgb
+    return out
 
 def see_base(base_gpu: C.GpuMesh, cams: list[C.OrthoCamera], ren: C.NvDiffRenderer) -> list[dict]:
     """Per camera, the base as it sees it: a view's base_rgb, base_alpha and base_depth."""
@@ -27,26 +40,20 @@ def see_base(base_gpu: C.GpuMesh, cams: list[C.OrthoCamera], ren: C.NvDiffRender
 def calibrate_base_to_concepts(base_gpu: C.GpuMesh, concepts: dict[str, np.ndarray], up: np.ndarray, fwd: np.ndarray,
                                ren: C.NvDiffRenderer, img_size: int = 512, device: str = "cuda") -> dict[str, CalibratedConceptView]:
     vnames = [vn for vn in C.CARDINAL_VIEWS if vn in concepts]
-    V, axes, up_u, rgbs, fgs, sdfs, x_mids, y_bots, h_fgs = len(vnames), C.build_cardinal_axes(up, fwd), C.unit(up).astype(np.float32), [], [], [], [], [], []
+    V, axes, up_u, rgbs, fgs, x_mids, y_bots, h_fgs = len(vnames), C.build_cardinal_axes(up, fwd), C.unit(up).astype(np.float32), [], [], [], [], []
     for vn in vnames:
-        im = Image.fromarray(concepts[vn])
-        if (w0 := im.size[0]) != (h0 := im.size[1]):
-            side, arr0 = max(w0, h0), np.asarray(im)
-            sq = Image.new("RGB", (side, side), tuple(int(c) for c in np.median(np.concatenate([arr0[0], arr0[-1], arr0[:, 0], arr0[:, -1]], 0), 0)))
-            sq.paste(im, ((side - w0) // 2, (side - h0) // 2))
-            im = sq
+        im = Image.fromarray(square(concepts[vn]))
         rgbs.append(rgb := np.asarray(im.resize((img_size, img_size), Image.Resampling.LANCZOS) if im.size != (img_size, img_size) else im, dtype=np.uint8))
         fgs.append(fg := C.extract_foreground_mask(rgb))
         ys, xs = np.where(fg)
         x_mids.append(float(0.5 * (xs.min() + xs.max())) if len(xs) else 0.5 * img_size)
         y_bots.append(float(ys.max()) if len(ys) else 0.9 * img_size)
         h_fgs.append(float(ys.max() - ys.min() + 1) if len(ys) else 0.8 * img_size)
-        sdfs.append((distance_transform_edt(~fg) - distance_transform_edt(fg)).astype(np.float32))
     bv = base_gpu.verts_full.detach().cpu().numpy()
     b_mid, b_up = (0.5 * (bv.min(0) + bv.max(0))).astype(np.float32), bv @ up_u
     ppm_ref, b_bot_rel, y_bot_med = float(np.median(h_fgs)) / max(float(b_up.max() - b_up.min()), 1e-4), float(b_up.min() - float(np.dot(b_mid, up_u))), float(np.median(y_bots))
-    rgb_full_t, fg_full_t, sdf_full_t = (torch.stack([torch.tensor(r.astype(np.float32) / 255.0, device=device) for r in rgbs]),
-                                         torch.stack([torch.tensor(f.astype(np.float32), device=device) for f in fgs]), torch.stack([torch.tensor(s, device=device) for s in sdfs]))
+    held = [picture(r, f, device) for r, f in zip(rgbs, fgs)]
+    rgb_full_t, fg_full_t, sdf_full_t = (torch.stack([p[k] for p in held]) for k in ("rgb_t", "fg_t", "sdf_out_t"))
     def _ds(res: int):
         r = F.interpolate(rgb_full_t.permute(0, 3, 1, 2), (res, res), mode="bilinear", align_corners=False).permute(0, 2, 3, 1)
         return (r, F.interpolate(fg_full_t.unsqueeze(1), (res, res), mode="nearest")[:, 0], F.interpolate(sdf_full_t.unsqueeze(1), (res, res), mode="bilinear", align_corners=False)[:, 0] / float(img_size), *C.sobel_xy(r))
@@ -86,4 +93,4 @@ def calibrate_base_to_concepts(base_gpu: C.GpuMesh, concepts: dict[str, np.ndarr
         ls_f, du_f, dv_f = (log_s0 + dlog_s).cpu().numpy(), du.cpu().numpy(), (dv0 + ddv).cpu().numpy()
         cams = [C.OrthoCamera(vn, axes[vn][0], axes[vn][1], axes[vn][2], (b_mid + (0.5 * img_size / (ppm_ref * np.exp(ls_f[i]))) * (dv_f[i] * axes[vn][1] - du_f[i] * axes[vn][0])).astype(np.float32),
                               float(ppm_ref * np.exp(ls_f[i])), img_size) for i, vn in enumerate(vnames)]
-        return {vn: CalibratedConceptView(vn, rgbs[i], rgb_full_t[i], fgs[i], fg_full_t[i], sdfs[i], sdf_full_t[i], cams[i], **seen) for i, (vn, seen) in enumerate(zip(vnames, see_base(base_gpu, cams, ren)))}
+        return {vn: CalibratedConceptView(name=vn, cam=cams[i], **held[i], **seen) for i, (vn, seen) in enumerate(zip(vnames, see_base(base_gpu, cams, ren)))}

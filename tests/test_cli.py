@@ -51,10 +51,8 @@ def test_cli_assemble_argument_parsing(tmp_path) -> None:
     assert args.out == tmp_path / "out"
     assert args.critic is True
     assert args.device == "cuda"
-    assert args.output_mode == "assembled"
-    assert args.part_frame == "local"
     assert args.affine == args.deform == []
-    assert args.contact is False
+    assert args.output_mode is args.part_frame is args.warp is args.contact is args.config is None  # the config file's, or else the default
 
     args_parts = parser.parse_args(
         [

@@ -22,21 +22,15 @@ except ImportError:  # pragma: no cover
 
 from rigfit.codecs.gltf import GltfCodec
 from rigfit.core.topology import join_meshes
-from rigfit.core.types import Mesh, SkinWeights
+from rigfit.core.types import Asset, Mesh, SkinWeights
 
 _C = np.array([[1, 0, 0], [0, 0, -1], [0, 1, 0]], dtype=np.float64)
 _AX = {"+X": [1, 0, 0], "-X": [-1, 0, 0], "+Y": [0, 1, 0], "-Y": [0, -1, 0], "+Z": [0, 0, 1], "-Z": [0, 0, -1]}
-_LAB_M = np.array([[0.4124564, 0.3575761, 0.1804375], [0.2126729, 0.7151522, 0.0721750], [0.0193339, 0.1191920, 0.9503041]], dtype=np.float32)
 CARDINAL_VIEWS, CANONICAL_BASE_DIAG = ("front", "left", "back", "right"), 2.0
 GpuMesh = make_dataclass("GpuMesh", ["name", "mesh", "mid", "extent", "verts_full", "faces_full", "norms_full", "vcol_full", "verts_proxy", "faces_proxy", "norms_proxy", "vcol_proxy", "sym_axes"])
 
 def unit(v: np.ndarray) -> np.ndarray:
     return (a := np.asarray(v, dtype=np.float64)) / np.maximum(np.linalg.norm(a, axis=-1, keepdims=True), 1e-12)
-def rgb_to_lab_np(rgb_01: np.ndarray) -> np.ndarray:
-    rgb = np.clip(np.asarray(rgb_01, dtype=np.float32), 0.0, 1.0)
-    xyz = np.where(rgb <= 0.04045, rgb / 12.92, ((rgb + 0.055) / 1.055) ** 2.4) @ _LAB_M.T / np.array([0.95047, 1.0, 1.08883], dtype=np.float32)
-    f = np.where(xyz > 0.008856, np.cbrt(np.maximum(xyz, 0.0)), 7.787 * xyz + 16.0 / 116.0)
-    return np.stack([116.0 * f[..., 1] - 16.0, 500.0 * (f[..., 0] - f[..., 1]), 200.0 * (f[..., 1] - f[..., 2])], axis=-1)
 def sobel_xy(img: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
     g = (0.299 * img[..., 0] + 0.587 * img[..., 1] + 0.114 * img[..., 2]).reshape(-1, 1, img.shape[-3], img.shape[-2])
     kx = torch.tensor([[-1.0, 0.0, 1.0], [-2.0, 0.0, 2.0], [-1.0, 0.0, 1.0]], device=img.device, dtype=img.dtype).view(1, 1, 3, 3)
@@ -203,16 +197,17 @@ class NvDiffRenderer:
         alp = (rast[..., 3:4] > 0).float()
         out = dr.interpolate(a_cat.unsqueeze(0).expand(len(cams), -1, -1).contiguous(), rast, f_cat)[0] * alp
         return (dr.antialias(out, rast, clips, f_cat), dr.antialias(alp, rast, clips, f_cat), rast[..., 2:3]) if antialias else (out, alp, rast[..., 2:3])
+def one_mesh(asset: Asset, name: str) -> Mesh:
+    """All of the asset's meshes as one of that name; a single one as it is."""
+    return join_meshes(asset.meshes, name) if len(asset.meshes) > 1 else asset.meshes[0]
 def load_pair_scene(pair_dir: str | Path) -> tuple[Mesh, object, dict[str, Mesh], dict[str, np.ndarray], np.ndarray, np.ndarray]:
     pdir, codec = Path(pair_dir), GltfCodec()
     meta = json.loads((pdir / "meta.json").read_text(encoding="utf-8"))
     up, fwd = _C @ np.array(_AX[meta["up_axis"]], dtype=np.float64), _C @ np.array(_AX[meta["forward_axis"]], dtype=np.float64)
     concepts = {vn: np.array(Image.open(pdir / "views" / f"{vn}.png").convert("RGB")) for vn in CARDINAL_VIEWS if (pdir / "views" / f"{vn}.png").exists()}
     base_asset = codec.read(pdir / "base.glb")
-    base_m = join_meshes(base_asset.meshes, "base") if len(base_asset.meshes) > 1 else base_asset.meshes[0]
-    parts = {p.stem: (join_meshes(pa.meshes, p.stem) if len(pa.meshes) > 1 else replace(pa.meshes[0], name=p.stem))
-             for p in sorted((pdir / "parts_raw").glob("*.glb")) for pa in (codec.read(p),)}
-    return base_m, base_asset, parts, concepts, up, fwd
+    parts = {p.stem: replace(one_mesh(codec.read(p), p.stem), name=p.stem) for p in sorted((pdir / "parts_raw").glob("*.glb"))}
+    return one_mesh(base_asset, "base"), base_asset, parts, concepts, up, fwd
 def transform_mesh_aniso(mesh: Mesh, rot: np.ndarray, scale: np.ndarray, center_old: np.ndarray, trans: np.ndarray) -> Mesh:
     v_new, attrs = ((mesh.vertices - center_old[None]) * scale[None]) @ rot.T + trans[None], dict(mesh.attributes)
     inv_s, det_j = 1.0 / np.maximum(np.abs(scale), 1e-6) * np.where(scale < 0, -1.0, 1.0), float(np.linalg.det(rot)) * float(np.prod(scale))

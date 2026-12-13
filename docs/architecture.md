@@ -28,10 +28,12 @@ Because `rigfit.__init__` lazily imports the GPU pipeline only when `assemble_sc
 Fits an orthographic camera per concept view to the bare base mesh: a coarse search over size and height, then gradient descent on silhouettes, colours and edges (`nvdiffrast`).
 
 ### Stage 2 — Multi-View Grounding (`grounding.py`)
-Asks the VLM for each part's boxes and points in every view, how many of it there are, and which part lies over which. Every pixel of a view is then given to a part, the base or the background: by colour (the part's own and at the points), by the boxes, and by what its neighbours are given. Saved masks in the cache directory are used instead where there are any.
+Asks the VLM for each part's boxes and points in every view, how many of it there are, and which part lies over which. SAM turns each box into a mask (`segment.py`): SAM 3.1 from a hosted provider if its key is in the environment (`FAL_KEY` or `FAL_API_KEY`), asked with the part's description and its box; otherwise SAM 2.1 on this machine, asked with the box and the points, its weights downloaded once. Where masks overlap, the smaller one lies on top. Saved masks in the cache directory are used instead where there are any.
 
 ### Stage 2b — Cameras Aimed at the Base (`reshape.py`)
 Moves each concept view's camera, and brings all of them to one size, to where the bare base covers the pixels the view's label map gives the base and none of the background. Where a view shows a part the base cannot be seen, so those pixels do not count. The later stages read the parts' pixels through these cameras.
+
+**Warp (`warp.py`, `--warp`, default `model`):** The same fit is made once more with the base free to be longer or shorter along each of its three axes. If that moves no point of it by more than 1 % of a picture, nothing is changed. Otherwise `model` gives the base those proportions, its joints and animations with it; `image` leaves the base and gives the pictures and their masks the base's proportions; `none` does not look. It is affine: the base is never bent.
 
 ### Stage 3 — Dense DINOv2 Correspondences & Ortho PnP (`dino.py`, `pnp_init.py`)
 Renders each unplaced 3D part from a uniform multi-view spherical grid, extracts dense DINOv2 patch descriptors, matches them against the grounded concept regions, and solves closed-form orthographic PnP + RANSAC to recover global 3D orientation (`SO(3)`) and scale without getting trapped in local rotational minima.
