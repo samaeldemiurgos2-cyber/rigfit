@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -11,10 +10,8 @@ import pytest
 torch = pytest.importorskip("torch")
 pytest.importorskip("nvdiffrast")
 
-from rigfit.core.types import Mesh  # noqa: E402
-from rigfit.pipeline import reshape as stage  # noqa: E402
-from rigfit.pipeline.common import NvDiffRenderer, OrthoCamera  # noqa: E402
-from rigfit.pipeline.reshape import LAYER, MARGIN, Lattice, Part, aim, reshape, settle_parts, stack  # noqa: E402
+from rigfit.pipeline.common import OrthoCamera  # noqa: E402
+from rigfit.pipeline.reshape import LAYER, MARGIN, Lattice, Part, aim, reshape, stack  # noqa: E402
 
 needs_gpu = pytest.mark.skipif(not torch.cuda.is_available(), reason="the rasteriser needs CUDA")
 PIXELS = 128
@@ -104,28 +101,6 @@ def test_reshape_bends_a_part_out_of_the_base_and_leaves_it_where_it_is() -> Non
                                outside=lambda x: -x[:, 2], size=1.0)
     assert moved[:, 2].max() < 0.5 * plate[0][:, 2].max()  # the half that lay in the base has come up
     assert report["turned_moved_grown"][0] == [0.0, 0.0, 1.0]  # by bending alone
-
-
-@needs_gpu
-@pytest.mark.parametrize("starts", ["right way", "wrong way"])
-def test_settle_keeps_the_way_round_that_looks_like_the_picture_in_the_finished_scene(starts: str, monkeypatch) -> None:
-    """A sheet, red on its left half and blue on its right: either way round its outline is the same. Reshaping is left out, and pixels are compared as they are."""
-    (v, f), (bv, bf) = _sheet((-0.3, 0.3), (-0.2, 0.2), 0.0, 41), _sheet((-0.5, 0.5), (-0.5, 0.5), 0.5)
-    red_left = np.where(v[:, :1] < 0, [[1.0, 0.0, 0.0]], [[0.0, 0.0, 1.0]]).astype(np.float32)
-    monkeypatch.setattr(stage.C, "bake_vertex_colors", lambda m: red_left if len(m.vertices) == len(v) else np.full((len(bv), 3), 0.5, np.float32))
-    monkeypatch.setattr(stage, "reshape_parts", lambda base, base_gpu, posed, *_: (posed, {}))
-    monkeypatch.setattr(stage, "resemblance", lambda pictures, masks, shown: torch.stack([1.0 - (s - pictures).abs()[masks].mean() for s in shown]))
-    ways = {"right way": {"part": Mesh(v, f)}, "wrong way": {"part": Mesh(v * [-1.0, 1.0, 1.0], f[:, [0, 2, 1]])}}
-    labels = _picture((1, (-0.3, 0.3), (-0.2, 0.2)))[0]
-    x = (np.arange(PIXELS) + 0.5) / PIXELS - 0.5
-    picture = np.where((labels == 1)[..., None], np.where(x[None, :, None] < 0, [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]), 0.5)
-    view = SimpleNamespace(rgb_t=torch.tensor(picture, dtype=torch.float32, device="cuda"), cam=CAMERA)
-    other = next(w for w in ways if w != starts)
-    done, poses, report = settle_parts(Mesh(bv, bf), None, ways[starts], {"part": starts}, {"part": (other, ways[other])}, {"front": view},
-                                       SimpleNamespace(part_order=["part"], label_maps={"front": labels}), np.array([1.0, 0.0, 0.0]), NvDiffRenderer(device="cuda"))
-    assert poses == {"part": "right way"} and done["part"] is ways["right way"]["part"]
-    chosen, turned = report["looks_as_chosen_and_other_way"]["part"]
-    assert (chosen > turned) == (starts == "right way")
 
 
 @needs_gpu

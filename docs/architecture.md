@@ -51,11 +51,8 @@ Moves, turns, grows and bends the posed parts until the scene, rendered through 
 - **Parts named with `--rigid`:** Keep their shape: they are only moved, turned and sized as a whole, and may be mounted into the base.
 - **Price of strain (`--flex`):** Stretching, shearing and bending cost in proportion to the squared strain; `--flex` divides the price.
 
-### Stage 4c — The Other Way Round (`reshape.py`)
-Some parts look nearly the same two ways round until everything else is in place. So every part is put the next best way round that the pose solve found, the scene is reshaped once more, and the way stays whose finished scene looks more like the concept views where they show the part (the same comparison of DINOv2 patch features). Outlines do not count here: reshaping bends either way to the same one.
-
 ### Stage 5 — Rigid-Preserving Contact Fitting & Export (`deform.py`, `export.py`, `vol_cage.py`, `warp_bvh.py`, `crossings.py`)
-The contact fitting runs only with `--contact`, between Stage 4c and Stage 5b. It resolves mesh-to-mesh intersections without crushing hard-surface geometry:
+The contact fitting runs only with `--contact`, between Stage 4b and Stage 5b. It resolves mesh-to-mesh intersections without crushing hard-surface geometry:
 - **Parts named with `--rigid`:** Preserves exact rigid shape via symmetric `Sim(3)` micro-clearance against Warp GPU BVH signed distances.
 - **All other parts:** Adapts only colliding regions via a rest-anchored volumetric B-spline cage (`vol_cage.py`) followed by localized C++ `ipctk` exact edge/triangle crossing polish (`crossings.py`).
 - **Deformation budget (`flex.py`, `--flex`, default 1.0, range 0.25–4):** Scales the shells' per-vertex displacement cap (3.8% of the base bounding-box diagonal at 1.0, down to 1.6% on stiff shells) and cage drift limit, and divides the rest-anchor weight by the same factor. Rigid parts are unaffected.

@@ -23,11 +23,6 @@ def _model(device: str):
     return model, torch.tensor(cfg["mean"], device=device).view(1, 3, 1, 1), torch.tensor(cfg["std"], device=device).view(1, 3, 1, 1), cfg["input_size"][-1]
 
 
-def paper(pictures: torch.Tensor) -> torch.Tensor:
-    """(V, 1, 1, 3) the colour each of the pictures (V, H, W, 3) is drawn on: the median of its rim."""
-    return torch.cat([pictures[:, 0], pictures[:, -1], pictures[:, :, 0], pictures[:, :, -1]], 1).median(1).values[:, None, None]
-
-
 @torch.no_grad()
 def resemblance(pictures: torch.Tensor, masks: torch.Tensor, shown: torch.Tensor) -> torch.Tensor:
     """(K,) how much each of K renderings of the scene (K, V, H, W, 3) looks like the pictures (V, H, W, 3) where those show a part: masks (V, H, W).

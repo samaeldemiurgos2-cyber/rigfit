@@ -14,7 +14,7 @@ from rigfit.pipeline.calibrate import calibrate_base_to_concepts
 from rigfit.pipeline.deform import deform_contact_parts
 from rigfit.pipeline.flex import DEFAULT_FLEX, validate_flex
 from rigfit.pipeline.grounding import ground_parts_in_concepts
-from rigfit.pipeline.reshape import aim_views, settle_parts, stack_parts
+from rigfit.pipeline.reshape import aim_views, reshape_parts, stack_parts
 from rigfit.pipeline.solve_pose import solve_stages3_4, twin_name
 
 
@@ -24,8 +24,8 @@ def assemble_scene(pair_dir: str | Path, out_dir: str | Path, *, ren: C.NvDiffRe
     """Run the Nuclear Minimalist RigFit assembly pipeline.
 
     The cameras are aimed at the base by the pictures' label maps (Stage 2b). The posed parts are reshaped
-    to the pictures (Stage 4b: every part moves, turns, grows and bends; ``flex`` divides what strain costs),
-    every part is tried once more the other way round (Stage 4c), and their layers are put in the order the pictures show (Stage 5b). ``contact`` also runs the
+    to the pictures (Stage 4b: every part moves, turns, grows and bends; ``flex`` divides what strain costs)
+    and their layers are put in the order the pictures show (Stage 5b). ``contact`` also runs the
     crossing-gated contact stage (Stage 5) in between. The parts named in ``rigid`` (file stems in
     ``parts_raw``) keep their shape: they are only moved, turned and sized as a whole.
     """
@@ -47,9 +47,9 @@ def assemble_scene(pair_dir: str | Path, out_dir: str | Path, *, ren: C.NvDiffRe
     t_s2, t0 = time.perf_counter() - t0, time.perf_counter()
     views, aimed = aim_views(base_gpu, views, grounding, ren, device=device)
     t_s2b, t0 = time.perf_counter() - t0, time.perf_counter()
-    poses, posed_norm, others = solve_stages3_4(base_norm, parts_raw, part_gpus, views, grounding, up_v, fwd_v, ren, rigid=rigid, device=device)
+    poses, posed_norm = solve_stages3_4(base_norm, parts_raw, part_gpus, views, grounding, up_v, fwd_v, ren, rigid=rigid, device=device)
     t_s34, t0, side_u = time.perf_counter() - t0, time.perf_counter(), C.unit(np.cross(up_v, fwd_v))
-    posed_norm, poses, reshaped = settle_parts(base_norm, base_gpu, posed_norm, poses, others, views, grounding, side_u.astype(np.float32), ren, rigid=rigid, device=device, flex=flex_v)
+    posed_norm, reshaped = reshape_parts(base_norm, base_gpu, posed_norm, poses, views, grounding, side_u.astype(np.float32), ren.ctx, rigid=rigid, device=device, flex=flex_v)
     t_s4b, t0, stage5 = time.perf_counter() - t0, time.perf_counter(), {}
     if contact:
         def_res = deform_contact_parts(base_norm, posed_norm, grounding, rigid=rigid, flex=flex_v, side_axis=side_u, device=device)
