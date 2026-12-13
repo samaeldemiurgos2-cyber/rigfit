@@ -24,13 +24,11 @@ Because `rigfit.__init__` lazily imports the GPU pipeline only when `assemble_sc
 
 ## The 5-Stage Neural Assembly Pipeline
 
-### Stage 1 — Camera Calibration & Diffeomorphic Base Warp (`calibrate.py`)
-Fits orthographic turnaround cameras (`front`, `left`, `back`, `right`) to the bare 3D base mesh via differentiable silhouette alignment (`nvdiffrast`). When concept art proportions differ slightly from the bare base mesh, a regularized 3D B-spline displacement field softly aligns the base silhouette to the concept before part grounding.
+### Stage 1 — Camera Calibration (`calibrate.py`)
+Fits an orthographic camera per concept view to the bare base mesh: a coarse search over size and height, then gradient descent on silhouettes, colours and edges (`nvdiffrast`).
 
-### Stage 2 — Multi-View 3D Grounding & Geometry Classification (`grounding.py`, `sam2_local.py`)
-Segments each part across concept views (VLM semantic grounding + local SAM 2 mask refinement), enforces 3D visual-hull consistency across views, extracts front-to-back layer ordering edges and bilateral mirror pairs, and classifies each part purely from 3D/2D geometry:
-- **Geometry class:** `rigid` vs. `draped_shell` (hollow open shells that wrap around the base).
-- **Attachment topology:** `detached_floating`, `socket_cantilever`, `surface_contact`, or `enclosing_wrap`.
+### Stage 2 — Multi-View Grounding (`grounding.py`)
+Asks the VLM for each part's boxes and points in every view, how many of it there are, and which part lies over which. Every pixel of a view is then given to a part, the base or the background: by colour (the part's own and at the points), by the boxes, and by what its neighbours are given. Saved masks in the cache directory are used instead where there are any.
 
 ### Stage 2b — Cameras Aimed at the Base (`reshape.py`)
 Moves each concept view's camera, and brings all of them to one size, to where the bare base covers the pixels the view's label map gives the base and none of the background. Where a view shows a part the base cannot be seen, so those pixels do not count. The later stages read the parts' pixels through these cameras.
