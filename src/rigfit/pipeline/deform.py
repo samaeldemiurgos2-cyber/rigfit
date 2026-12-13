@@ -1,7 +1,7 @@
 """Stage 5: Pure WarpMeshBVH 0%-distortion rigid Sim(3) micro-seat + exact crossing-guarded soft SDF."""
 from __future__ import annotations
 
-from collections.abc import Collection
+from collections.abc import Mapping
 from dataclasses import make_dataclass, replace
 
 import numpy as np
@@ -11,7 +11,6 @@ import torch.nn.functional as F
 from rigfit.core.types import Mesh
 from rigfit.pipeline import common as C
 from rigfit.pipeline.crossings import count_intermesh_crossings
-from rigfit.pipeline.flex import DEFAULT_FLEX, validate_flex
 from rigfit.pipeline.grounding import SceneGrounding
 from rigfit.pipeline.warp_bvh import WarpMeshBVH, warp_sdf
 
@@ -208,15 +207,15 @@ def _deform_one(mesh: Mesh, init_bvh: WarpMeshBVH, base_x0: int, base_mesh: Mesh
                     break
     return replace(mesh, vertices=v_new, attributes={**mesh.attributes, "NORMAL": C.compute_vertex_normals_np(v_new.astype(np.float32), mesh.faces).astype(np.float64)})
 
-def deform_contact_parts(base_mesh: Mesh, posed_parts: dict[str, Mesh], grounding: SceneGrounding, rigid: Collection[str] = (), flex: float = DEFAULT_FLEX, side_axis: np.ndarray | None = None,
+def deform_contact_parts(base_mesh: Mesh, posed_parts: dict[str, Mesh], grounding: SceneGrounding, flex: Mapping[str, float], side_axis: np.ndarray | None = None,
                          device: str = "cuda") -> ContactDeformResult:
-    flex_v, bv, p_keys = validate_flex(flex), base_mesh.vertices.astype(np.float32), list(posed_parts.keys())
+    bv, p_keys = base_mesh.vertices.astype(np.float32), list(posed_parts.keys())
     base_ext, base_bvh = float(np.linalg.norm(bv.max(0) - bv.min(0))), WarpMeshBVH(bv, base_mesh.faces.astype(np.int32), device=device)
     init_bvhs = {k: WarpMeshBVH(posed_parts[k].vertices.astype(np.float32), posed_parts[k].faces.astype(np.int32), device=device) for k in p_keys}
     pairs_before, tot_before = _audit_x(base_mesh, [posed_parts[k] for k in p_keys], base_bvh, [init_bvhs[k] for k in p_keys], device)
     def _bpid(k: str) -> str:
         return (k[:-2] + "_l") if (k.endswith("_r") and (k[:-2] + "_l") in grounding.parts) else (k[:-2] if (k.endswith("_r") and k[:-2] in grounding.parts) else k)
-    soft_by_bp = {bp: bp not in rigid for bp in grounding.part_order}
+    soft_by_bp = {bp: flex[bp] > 0 for bp in grounding.part_order}
     rigid_over = {inner: {o for o, i in grounding.layer_edges if i == inner and o in soft_by_bp and not soft_by_bp[o]} for inner in grounding.part_order}
     ordered = [k for bp in _topological_order(list(grounding.part_order), grounding.layer_edges) for k in sorted(posed_parts) if _bpid(k) == bp]
     ordered.extend(k for k in sorted(posed_parts) if k not in ordered)
@@ -231,7 +230,7 @@ def deform_contact_parts(base_mesh: Mesh, posed_parts: dict[str, Mesh], groundin
         rel_in = [(pm, pb) for pbp, pm, pb, lo, hi in placed if pbp != bp and np.all((mhi >= lo) & (mlo <= hi))]
         out_r = [init_bvhs[ok] for ok in ordered if _bpid(ok) in rigid_over.get(bp, set())]
         s_clamp = (side_u, mid_side, 1.0 if float(np.dot(m.vertices.mean(0), side_u)) >= mid_side else -1.0) if (side_u is not None and len(bp_groups.get(bp, [])) >= 2) else None
-        dm = _deform_one(m, init_bvhs[k], pairs_before[f"base<->{k}"], base_mesh, base_bvh, rel_in, out_r, soft, flex_v, base_ext, s_clamp, device)
+        dm = _deform_one(m, init_bvhs[k], pairs_before[f"base<->{k}"], base_mesh, base_bvh, rel_in, out_r, soft, flex[bp], base_ext, s_clamp, device)
         deformed[k], stats[k] = dm, {"soft": soft, "max_disp_rel": round(float(np.linalg.norm(dm.vertices - m.vertices, axis=1).max()) / max(base_ext, 1e-6), 5)}
         def_bvhs[k] = (db := WarpMeshBVH(dm.vertices.astype(np.float32), dm.faces.astype(np.int32), device=device))
         placed.append((bp, dm, db, dm.vertices.min(0), dm.vertices.max(0)))

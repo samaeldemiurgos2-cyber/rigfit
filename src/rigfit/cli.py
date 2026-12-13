@@ -10,13 +10,15 @@ from pathlib import Path
 from rigfit import __version__
 from rigfit.codecs import GltfCodec, StaticMeshCodec
 from rigfit.pipeline.export import VALID_OUTPUT_MODES, VALID_PART_FRAMES
-from rigfit.pipeline.flex import DEFAULT_FLEX, FLEX_MAX, FLEX_MIN, validate_flex
+from rigfit.pipeline.flex import DEFAULT_FLEX, FLEX_MAX, FLEX_MIN, validate_flex, validate_part_flex
 
 
 def _cmd_assemble(args: argparse.Namespace) -> int:
     parts = {scene_dir: {p.stem for p in (scene_dir / "parts_raw").glob("*.glb")} for scene_dir in args.scene_dirs}
-    if unknown := sorted(set(args.rigid).difference(*parts.values())):
-        raise ValueError(f"--rigid names no part of the scenes given: {unknown}")
+    part_flex = dict(args.part_flex)
+    for option, names in (("--part-flex", part_flex), ("--no-stretch", args.no_stretch)):
+        if unknown := sorted(set(names).difference(*parts.values())):
+            raise ValueError(f"{option} names no part of the scenes given: {unknown}")
 
     from rigfit.pipeline.common import NvDiffRenderer
     from rigfit.pipeline.pipeline import assemble_scene
@@ -34,7 +36,8 @@ def _cmd_assemble(args: argparse.Namespace) -> int:
                 output_mode=args.output_mode,
                 part_frame=args.part_frame,
                 flex=args.flex,
-                rigid=parts[scene_dir].intersection(args.rigid),
+                part_flex={p: x for p, x in part_flex.items() if p in parts[scene_dir]},
+                no_stretch=parts[scene_dir].intersection(args.no_stretch),
                 contact=args.contact,
             )
         )
@@ -117,6 +120,16 @@ def _flex_arg(raw: str) -> float:
         raise argparse.ArgumentTypeError(str(exc)) from exc
 
 
+def _part_flex_arg(raw: str) -> tuple[str, float]:
+    part, _, value = raw.rpartition("=")
+    if not part:
+        raise argparse.ArgumentTypeError(f"expected PART=X, got {raw!r}")
+    try:
+        return part, validate_part_flex(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from exc
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="rigfit",
@@ -174,15 +187,26 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     p_asm.add_argument(
-        "--rigid",
+        "--part-flex",
+        type=_part_flex_arg,
+        nargs="+",
+        action="extend",
+        default=[],
+        metavar="PART=X",
+        help=(
+            "The flex of single parts, in place of --flex (e.g. --part-flex cape=3 helmet=0). "
+            "0: the part never bends. Parts are named by file name in parts_raw/ without the extension."
+        ),
+    )
+    p_asm.add_argument(
+        "--no-stretch",
         nargs="+",
         action="extend",
         default=[],
         metavar="PART",
         help=(
-            "Parts that must keep their shape, by file name in parts_raw/ without the extension "
-            "(e.g. --rigid helmet sword): they are only moved, turned and sized as a whole, never bent "
-            "or stretched. Every other part may bend to match the concept views."
+            "Parts that must keep their proportions: they are moved, turned and sized evenly, never made "
+            "longer, wider or flatter as a whole. They may still bend; with a flex of 0 as well, a part keeps its exact shape."
         ),
     )
     p_asm.add_argument(

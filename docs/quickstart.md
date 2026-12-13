@@ -75,8 +75,8 @@ rigfit assemble my_character --out rigfit_out --critic
 # Optional: let the parts be reshaped further to match the views (default 1.0; see below)
 rigfit assemble my_character --out rigfit_out --flex 2
 
-# Optional: name the parts that must keep their exact shape (file names in parts_raw/, without .glb)
-rigfit assemble my_character --out rigfit_out --rigid helmet sword
+# Optional: set single parts (file names in parts_raw/, without .glb): the cape bends more, the belt never bends, the sash keeps its proportions
+rigfit assemble my_character --out rigfit_out --part-flex cape=3 belt=0 --no-stretch sash
 
 # Optional: also run the Stage 5 contact stage (fewer mesh crossings, a looser match to the views)
 rigfit assemble my_character --out rigfit_out --contact
@@ -104,9 +104,19 @@ Each scene writes to `<out>/<scene_name>/`:
 - **`local` (default):** Each `parts/<name>.glb` is centered at `(0, 0, 0)` in its local rigid frame; `assembly.json` stores the exact proper `SE(3)` transform (`scale = [1, 1, 1]`, `det(R) = +1`) to place it onto `base.glb`.
 - **`world`:** Each `parts/<name>.glb` stores final base-aligned world vertices directly; `assembly.json` records identity placement transforms alongside `world_pivot` and `world_orientation_quat_xyzw`.
 
-#### Rigid Parts (`--rigid`)
+#### What Each Part May Do (`--part-flex`, `--no-stretch`)
 
-Every part is reshaped to match the concept views: it is moved, turned and sized, and it bends, smoothly and as little as the views require. A part named with `--rigid` keeps its shape: it is only moved, turned and sized as a whole, never bent or stretched. Name a part by its file name in `parts_raw/` without the extension; a mirrored pair is named once. With several scenes in one call, each scene uses the names it has. `assembly.json` records the choice per part (`kinematic_class`, `deformed`).
+Every part is moved, turned and sized to match the concept views. Two more things may happen to its shape, and each can be set per part:
+
+| | stretched as a whole (longer, wider, flatter) | bent |
+|---|---|---|
+| default | yes | yes, as `--flex` allows |
+| `--part-flex cape=3` | yes | more freely than the others (`0.25`–`4`) |
+| `--part-flex belt=0` | yes | never |
+| `--no-stretch sash` | no | yes |
+| `--part-flex sword=0 --no-stretch sword` | no | never: it keeps its exact shape |
+
+Name a part by its file name in `parts_raw/` without the extension; a mirrored pair is named once. With several scenes in one call, each scene uses the names it has. `assembly.json` records the choice per part (`kinematic_class`, `deformed`).
 
 #### Deformation Budget (`--flex`)
 
@@ -116,7 +126,7 @@ Bending has a price, in proportion to the squared strain. `--flex` divides that 
 - **Above 1 (e.g. `2`):** Use for a closer match to the views, or with `--contact` when an inner layer still pokes through an outer one, such as a robe collar showing through a scarf. Start with `1.5`–`2`: much higher values let shells crease visibly.
 - **Below 1 (down to `0.25`):** Keeps authored shapes closer to the input, at the cost of a looser match.
 
-Accepted range: `0.25`–`4`. The value used is recorded as `flex` in `report.json`.
+Accepted range: `0.25`–`4`. `--part-flex` sets it for single parts, where `0` is allowed too. `report.json` records every part's value as `flex`, and the parts that keep their proportions as `no_stretch`.
 
 ## 5. Run from Python
 
@@ -129,7 +139,8 @@ report = assemble_scene(
     output_mode="both",   # "assembled" | "parts" | "both"
     part_frame="local",   # "local" | "world"
     flex=1.0,             # how freely parts are reshaped, 0.25-4
-    rigid=("helmet",),    # parts that keep their exact shape
+    part_flex={"cape": 3, "belt": 0},  # the same for single parts; 0: never bends
+    no_stretch=("sash",),  # parts that keep their proportions
     contact=False,        # also run the Stage 5 contact stage
     run_critic=False,
     device="cuda",

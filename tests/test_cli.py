@@ -8,6 +8,7 @@ import pytest
 
 from rigfit import Asset, GltfCodec, __version__, export_separated_parts
 from rigfit.cli import build_parser, main
+from rigfit.pipeline.flex import per_part
 
 
 def test_cli_inspect_reads_glb(box, tmp_path, capsys) -> None:
@@ -53,7 +54,7 @@ def test_cli_assemble_argument_parsing(tmp_path) -> None:
     assert args.output_mode == "assembled"
     assert args.part_frame == "local"
     assert args.flex == 1.0
-    assert args.rigid == []
+    assert args.part_flex == args.no_stretch == []
     assert args.contact is False
 
     args_parts = parser.parse_args(
@@ -66,24 +67,39 @@ def test_cli_assemble_argument_parsing(tmp_path) -> None:
             "world",
             "--flex",
             "2",
-            "--rigid",
-            "helmet",
+            "--part-flex",
+            "cape=3",
+            "belt=0",
+            "--no-stretch",
+            "cape",
             "sword",
-            "--rigid",
-            "crown",
         ]
     )
     assert args_parts.output_mode == "parts"
     assert args_parts.part_frame == "world"
     assert args_parts.flex == 2.0
-    assert args_parts.rigid == ["helmet", "sword", "crown"]
+    assert args_parts.part_flex == [("cape", 3.0), ("belt", 0.0)]
+    assert args_parts.no_stretch == ["cape", "sword"]
 
 
-def test_cli_assemble_rejects_a_rigid_name_that_is_no_part_of_any_scene(tmp_path) -> None:
+@pytest.mark.parametrize("option", [["--no-stretch", "helmat"], ["--part-flex", "helmat=2"]])
+def test_cli_assemble_rejects_a_name_that_is_no_part_of_any_scene(option, tmp_path) -> None:
     (tmp_path / "scene_a" / "parts_raw").mkdir(parents=True)
     (tmp_path / "scene_a" / "parts_raw" / "helmet.glb").touch()
     with pytest.raises(ValueError, match="helmat"):
-        main(["assemble", str(tmp_path / "scene_a"), "--rigid", "helmat"])
+        main(["assemble", str(tmp_path / "scene_a"), *option])
+
+
+@pytest.mark.parametrize("raw", ["cape", "cape=0.1", "cape=soft", "=2"])
+def test_cli_assemble_rejects_an_invalid_part_flex(raw, tmp_path) -> None:
+    with pytest.raises(SystemExit):
+        build_parser().parse_args(["assemble", str(tmp_path / "scene_a"), "--part-flex", raw])
+
+
+def test_per_part_gives_every_part_the_scenes_flex_unless_it_has_its_own() -> None:
+    assert per_part(["cape", "belt"], 2.0, {"belt": 0}, ["cape"]) == {"cape": 2.0, "belt": 0.0}
+    with pytest.raises(ValueError, match="no_stretch names no part"):
+        per_part(["cape"], 1.0, {}, ["cap"])
 
 
 @pytest.mark.parametrize("flex", ["0.1", "5", "nan", "inf", "soft"])
