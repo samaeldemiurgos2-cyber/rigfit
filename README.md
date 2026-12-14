@@ -18,7 +18,7 @@ https://github.com/user-attachments/assets/eefd81e3-84b7-4841-ba00-e34dd623e0f0
 
 ## News
 
-- [2026/12/14] Replaced nvdiffrast (non-commercial license) with NVIDIA Warp based rasterizer (Apache-2.0)
+- [2026/12/14] Replaced nvdiffrast (non-commercial license) with custom NVIDIA Warp based rasterizer (Apache-2.0)
 - [2026/12/14] **v0.3.0** improved quality (**0.56 → 0.75** avg), **2.5× faster** (143s → 58s), removed 6 dependencies, and renamed to **PartFit** (was RigFit)
 
 ---
