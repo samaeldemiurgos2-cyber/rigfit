@@ -19,7 +19,7 @@ pip install -e "ComfyUI/custom_nodes/rigfit[gpu]"
 pip install --no-build-isolation git+https://github.com/NVlabs/nvdiffrast.git
 ```
 
-Set `GEMINI_API_KEY` (strongly recommended) and `FAL_KEY` (recommended) in your environment, then restart ComfyUI — nodes appear under **`RigFit`**.
+Set `GEMINI_API_KEY` (strongly recommended) and `FAL_KEY` (recommended) in your environment (it also runs [without them](../../docs/quickstart.md#with-and-without-gemini), less reliably), then restart ComfyUI — nodes appear under **`RigFit`**.
 
 ## Nodes
 

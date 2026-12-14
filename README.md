@@ -18,7 +18,7 @@ https://github.com/user-attachments/assets/eefd81e3-84b7-4841-ba00-e34dd623e0f0
 
 ## Updates
 
-- [2026/12/14] **v0.3.0** — parts match the reference images much better (**0.56 → 0.75** overlap, mean of 11 scenes), **4× faster** (124 s → 31 s per scene), and **4** GPU dependencies instead of 10.
+- [2026/12/14] **v0.3.0** — parts match the reference images much better (**0.56 → 0.75** overlap, mean of 11 scenes), **3× faster** (143 s → 50 s per scene), and **4** GPU dependencies instead of 10.
 
 ---
 
@@ -40,7 +40,7 @@ Works on characters, creatures, vehicles, and props — **no templates, no riggi
 
 | Method | Ranger Match ↑ | Warhorse Match ↑ | Mech Match ↑ | Notes |
 |---|---:|---:|---:|---|
-| **RigFit (Ours)** | **0.85** | **0.79** | **0.77** | Parts sit where the images show them, the right way round and the right size |
+| **RigFit (Ours)** | **0.85** | **0.79** | **0.78** | Parts sit where the images show them, the right way round and the right size |
 | RigFit v0.2 | 0.72 | 0.41 | 0.53 | Parts too large, too small or turned round |
 | Raw Placement | 0.20 | 0.12 | 0.16 | Heavy clipping and mis-scaled parts |
 | Blender SW + DT | 0.32 | 0.22 | 0.11 | Shrinkwrap crushes armor and cloth into the base |
@@ -69,8 +69,8 @@ Works on characters, creatures, vehicles, and props — **no templates, no riggi
 ```
 
 1. **Camera Calibration** — Fits orthographic turnaround cameras (`front`, `left`, `back`, `right`) to the base mesh via differentiable silhouette, color and edge alignment (`nvdiffrast`), and stretches the base along its axes when the views show other proportions (`--warp`).
-2. **Parts in the Views** — One Gemini call boxes each part in every view; SAM 3.1 (hosted) or SAM 2.1 (local) turns the boxes into masks. Pixels claimed twice go to the part they look most like (DINOv2). Without a Gemini key, SAM 2.1 pieces are matched to the parts by DINOv2 alone.
-3. **Pose Search & Refinement** — Renders each part in 576 evenly spread rotations, refines the best by gradient descent through `nvdiffrast`, and picks the one that both covers the part's pixels and looks like them (DINOv2), so that nothing ends up the wrong way round.
+2. **Parts in the Views** — One Gemini call boxes each part in every view; SAM 3.1 (hosted) or SAM 2.1 (local) turns the boxes into masks. Pixels claimed twice go to the part they look most like (DINOv2). Without a Gemini key, SAM 2.1 cuts the views into pieces, which are matched to the parts by DINOv2 and color, and once more when the parts are placed.
+3. **Pose Search & Refinement** — Renders each part in 576 evenly spread rotations, refines the best by gradient descent through `nvdiffrast`, and picks the one that both covers the part's pixels and looks like them (DINOv2). The winner is then turned all the way round its own axes and compared again, so that parts face the right way.
 4. **Joint Reshaping** — Moves, turns, sizes and gently bends all parts together until the rendered scene shows what the views show. `--affine` and `--deform` set, per part, whether proportions may change and how far it may bend; with both at 0 a part keeps its exact shape.
 5. **Layer Ordering & Export** — Puts stacked layers in the order the views show, and exports a modular `.glb` preserving the original skeleton and IBMs. `--contact` also resolves remaining mesh crossings.
 
@@ -87,17 +87,19 @@ git clone https://github.com/weilueluo/rigfit.git
 cd rigfit
 pip install -e ".[gpu]"
 pip install --no-build-isolation git+https://github.com/NVlabs/nvdiffrast.git
-export GEMINI_API_KEY="your-key"  # strongly recommended: finds the parts in the views
-export FAL_KEY="your-key"         # recommended: SAM 3.1 masks instead of SAM 2.1 on your GPU
+export GEMINI_API_KEY="your-key"  # optional, strongly recommended: finds the parts in the views
+export FAL_KEY="your-key"         # optional, recommended: SAM 3.1 masks instead of SAM 2.1 on your GPU
 ```
 
-Neither key is required, but both make the result better. How well the pixels of each part are found (IoU with our best masks, 11 scenes):
+**It runs without any key, but a Gemini key is strongly recommended** (one call per scene, about 3 cents). Without one, RigFit says so and finds the parts on your GPU: free and private, but parts are missed more often, and of two that mirror one another, such as boots, both may land on the same side.
 
-| Gemini | SAM | Match | Parts not found |
-|---|---|---|---|
-| **yes** | **3.1 (`FAL_KEY`)** | **0.91** | 0 of 51 |
-| yes | 2.1 (local) | 0.84 | 0 of 51 |
-| no | 2.1 (local) | 0.70 | 2 of 51 |
+| Gemini | SAM | Match ↑ |
+|---|---|---:|
+| **yes** | **3.1 (`FAL_KEY`)** | **0.75** |
+| yes | 2.1 (local) | 0.73 |
+| no | 2.1 (local) | 0.57 |
+
+<sub>How well the parts of the finished models cover the pixels the images give them, as above; mean of 11 scenes.</sub>
 
 `--gemini-model` chooses the model; [the quickstart ranks them](docs/quickstart.md#gemini-models).
 

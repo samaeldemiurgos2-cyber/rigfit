@@ -24,7 +24,7 @@ This creates and validates `bridges/rigfit-blender/dist/rigfit_blender_addon.zip
 2. Pick a **Base** object (Mesh or Armature) and a **Parts** collection (or select part meshes directly in the viewport).
 3. Point **Concept Views** to a folder containing turnaround PNGs (`front.png`, `left.png`, `back.png`, `right.png`), choose **Output** (`Assembled GLB`, `Separated Parts`, or `Both`), and click **Assemble**. One mesh object is one part and is placed once: two boots are two objects.
 
-**Deform** (default `1`, `0`–`4`) says how freely parts may bend to match the views, **Resolve Contacts** also runs the contact stage, and **Settings File** takes a [YAML or JSON file](../../docs/quickstart.md#settings-in-a-file) with every other setting, also for single parts. Blender must see `GEMINI_API_KEY` (strongly recommended) and `FAL_KEY` (recommended) in its environment for the best results.
+**Deform** (default `1`, `0`–`4`) says how freely parts may bend to match the views, **Resolve Contacts** also runs the contact stage, and **Settings File** takes a [YAML or JSON file](../../docs/quickstart.md#settings-in-a-file) with every other setting, also for single parts. For the best results Blender must see `GEMINI_API_KEY` (strongly recommended) and `FAL_KEY` (recommended) in its environment; it also runs [without them](../../docs/quickstart.md#with-and-without-gemini).
 
 The add-on exports GLBs, runs `rigfit assemble` in an isolated subprocess, imports either the assembled GLB or the separated `assembly.json` (placing each part GLB at its exact `SE(3)` transform with `rigfit_*` custom properties) into the **`RigFit_Output`** collection, and shows the timing in the panel.
 

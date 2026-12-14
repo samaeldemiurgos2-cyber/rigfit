@@ -6,7 +6,7 @@ Assemble unplaced 3D part meshes (from Tripo3D, Hunyuan3D, Meshy, or artist expo
 
 - **Python 3.11+**
 - **NVIDIA CUDA GPU** (8+ GB VRAM recommended) 
-- **`GEMINI_API_KEY`** (optional, strongly recommended): Gemini finds the parts in the views, in one call per scene, for about 3 cents. A key of Vercel's AI Gateway (`AI_GATEWAY_API_KEY`) or of OpenRouter (`OPENROUTER_API_KEY`) does as well; if several are set, Google's own is used, then OpenRouter's. Without any they are found by what they look like, on your GPU: free, and no picture leaves your machine, but 3 of 42 parts were not found at all ([comparison](#gemini-models))
+- **`GEMINI_API_KEY`** (optional, strongly recommended): Gemini finds the parts in the views, in one call per scene, for about 3 cents. A key of Vercel's AI Gateway (`AI_GATEWAY_API_KEY`) or of OpenRouter (`OPENROUTER_API_KEY`) does as well; if several are set, Google's own is used, then OpenRouter's. Without any, `rigfit` warns and finds them by what they look like, on your GPU: free, and no picture leaves your machine, but clearly worse ([comparison](#with-and-without-gemini))
 - **`FAL_KEY`** (optional, recommended) for hosted SAM 3.1 masks, about one cent per part and view. Without it SAM 2.1 runs on your GPU. It is used together with Gemini only
 - A key that is set is used: if its service fails, the run stops and says why
 - **Internet on the first run**, to download the DINOv2 weights (about 350 MB) and, unless both keys are set, the SAM 2.1 weights (about 900 MB), cached by Hugging Face Hub afterwards
@@ -60,7 +60,9 @@ my_character/
 ## 4. Run via CLI
 
 ```bash
+# Both optional; the first is strongly recommended
 export GEMINI_API_KEY="your-key"
+export FAL_KEY="your-key"
 
 # Assemble one or more scenes (default: single merged GLB)
 rigfit assemble my_character --out rigfit_out
@@ -126,15 +128,17 @@ Any Gemini model that takes pictures can be named with `--gemini-model`. These w
 
 Box match: how well its boxes overlap the true extent of the parts (IoU, mean over the ten scenes all of them answered). The first three are close enough that their order may change from run to run; `gemini-3.8-flash` was the cheapest of the five.
 
-What the masks made from it are worth, compared with our best ones (IoU, mean over the parts of eleven scenes, 51 files):
+### With and without Gemini
 
-| | Match | Parts not found |
-|---|---|---|
-| Gemini and SAM 3.1 | 0.91 | 0 |
-| Gemini and SAM 2.1 | 0.84 | 0 |
-| `--gemini-model none` | 0.70 | 2 |
+| | Match ↑ |
+|---|---:|
+| Gemini and SAM 3.1 | 0.75 |
+| Gemini and SAM 2.1 | 0.73 |
+| `--gemini-model none`, or no key | 0.57 |
 
-In the finished models the difference is larger: the parts match the pictures to 0.55 without Gemini, to 0.75 with it and SAM 3.1. Without Gemini one of the eleven scenes came within 0.05 of the result with it. It fails where a part looks like what it covers, such as face armour on a horse.
+How well the parts of the finished models cover the pixels the views give them: IoU, mean over eleven scenes ([benchmarks](benchmarks.md)).
+
+Without Gemini these go wrong most: of two parts that mirror one another, such as boots, both may land on the same side (the numbers count such a pair as one part, so they flatter this mode), and a part that looks like what it covers, such as face armour on a horse, can be missed. It also takes longer, since the parts are placed twice.
 
 ### Outputs
 

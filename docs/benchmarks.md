@@ -22,7 +22,7 @@ How well every part covers the pixels that the concept views give it: intersecti
 
 | Method | Ranger ↑ | Warhorse ↑ | Mech ↑ | Notes |
 |---|---:|---:|---:|---|
-| **RigFit (Ours)** | **0.85** | **0.79** | **0.77** | Mean of three runs |
+| **RigFit (Ours)** | **0.85** | **0.79** | **0.78** | Mean of three runs |
 | RigFit v0.2 | 0.72 | 0.41 | 0.53 | |
 | Raw Placement | 0.20 | 0.12 | 0.16 | Initial placement with severe clipping and mis-scaling |
 | Blender SW + DT | 0.32 | 0.22 | 0.11 | Shrinkwrap crushes armor plates and cloth straight into the base mesh |
@@ -32,20 +32,20 @@ How well every part covers the pixels that the concept views give it: intersecti
 
 | Scene | v0.2 ↑ | v0.3 ↑ | v0.2 seconds ↓ | v0.3 seconds ↓ |
 |---|---:|---:|---:|---:|
-| Ranger | 0.72 | 0.85 | 182 | 38 |
-| Warhorse | 0.41 | 0.79 | 84 | 24 |
-| Mech | 0.53 | 0.77 | 105 | 31 |
-| Chibi Mage | 0.73 | 0.87 | 134 | 35 |
-| Winged Dragon | 0.44 | 0.67 | – | 30 |
-| Fox Samurai | 0.44 | 0.76 | – | 37 |
-| Armored Bear | 0.63 | 0.76 | – | 42 |
-| Cyber Hound | 0.59 | 0.70 | – | 29 |
-| Starfighter | 0.66 | 0.76 | – | 34 |
-| Off-Road Truck | 0.38 | 0.54 | 118 | 30 |
-| Royal Throne | 0.61 | 0.71 | – | 33 |
-| **Mean** | **0.56** | **0.75** | **124** | **31** (of the same five) |
+| Ranger | 0.72 | 0.85 | 210 | 59 |
+| Warhorse | 0.41 | 0.79 | 100 | 38 |
+| Mech | 0.53 | 0.78 | 117 | 47 |
+| Chibi Mage | 0.73 | 0.88 | 156 | 56 |
+| Winged Dragon | 0.44 | 0.68 | – | 47 |
+| Fox Samurai | 0.44 | 0.75 | – | 58 |
+| Armored Bear | 0.63 | 0.76 | – | 67 |
+| Cyber Hound | 0.59 | 0.71 | – | 42 |
+| Starfighter | 0.66 | 0.76 | – | 47 |
+| Off-Road Truck | 0.38 | 0.56 | 135 | 50 |
+| Royal Throne | 0.61 | 0.70 | – | 53 |
+| **Mean** | **0.56** | **0.75** | **143** | **50** (of the same five) |
 
-Seconds are for one scene on an RTX 3090 Ti, from its files to the exported model, without the calls to Gemini and SAM. Both versions ran alone on the same machine; v0.2 was timed on five of the scenes. The scenes' bases already fit the views, so all runs use `--warp none`.
+Seconds are for one scene on an RTX 3090, from its files to the exported model, without the calls to Gemini and SAM. Both versions ran alone on the same machine; v0.2 was timed on five of the scenes. The scenes' bases already fit the views, so all runs use `--warp none`.
 
 ### Any Orientation, Any Framing
 
@@ -63,26 +63,26 @@ Exact bidirectional edge-triangle intersections against the full base mesh and b
 
 | Method | Ranger ↓ | Warhorse ↓ | Mech ↓ |
 |---|---:|---:|---:|
-| RigFit (Ours) | 71,814 | 12,898 | 14,901 |
-| RigFit (Ours), `--contact` | 48,937 | 5,441 | 13,322 |
+| RigFit (Ours) | 62,592 | 13,354 | 16,735 |
+| RigFit (Ours), `--contact` | 42,712 | 6,289 | 14,748 |
 | RigFit v0.2 | 9,985 | 10,417 | 9,080 |
 | Raw Placement | 41,219 | 20,581 | 28,262 |
 | Blender SW + DT | 172,251 | 100,231 | 80,256 |
 | RSWT + ARAP | 199,525 | 31,807 | 76,865 |
 
-v0.3 overlaps more than v0.2, most of all where clothes lie on one another, as on the Ranger. It puts what the views show first: its parts lie as close to the body and to one another as drawn, and close layers cut into each other. Most of it is out of sight, since the layers are put in the order the views show. `--contact` trades some of the match for fewer overlaps: 0.84 | 0.79 | 0.77 on the same three scenes.
+v0.3 overlaps more than v0.2, most of all where clothes lie on one another, as on the Ranger. It puts what the views show first: its parts lie as close to the body and to one another as drawn, and close layers cut into each other. Most of it is out of sight, since the layers are put in the order the views show. `--contact` trades some of the match for fewer overlaps: 0.84 | 0.78 | 0.78 on the same three scenes.
 
 ## Dependencies
 
 | | v0.2 | v0.3 |
 |---|---:|---:|
 | Packages in `rigfit[gpu]` | 10 | 4 (`torch`, `warp-lang`, `timm`, `transformers`) |
-| Lines of Python in `src/` | 12,988 | 4,697 |
+| Lines of Python in `src/` | 12,988 | 4,709 |
 
 `nvdiffrast` is installed separately for both.
 
 ## Notes
 
 - **No species templates or rig heuristics.** The same pipeline runs on humanoids, quadrupeds, stylized characters, vehicles, and mechs without species presets, bone-name mapping, or manual per-part rules.
-- **Still hard.** Thin or small parts that the views barely show, such as the truck's side steps and the dragon's helm, match worst.
+- **Still hard.** Thin or small parts that the views barely show, such as the truck's side steps and the dragon's helm, match worst. A part that is nearly round about an axis, such as a belt or a hat, can come out turned about it in some runs, with its buckle off to the side; the match hardly shows that.
 - **Failed physics baselines excluded from the visual plates.** Standard cloth/IPC simulators (`Blender Cloth Collision` timed out at >58 min / 16–19 GiB RAM; `pyuipc` GPU IPC rejected all 3 initial states due to 21k–41k starting penetrations) could not process raw AI-generated overlapping assemblies at all.
