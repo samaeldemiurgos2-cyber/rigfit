@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from .common import NvDiffRenderer as NvDiffRenderer
+    from .common import Renderer as Renderer
     from .export import PartExportInfo as PartExportInfo
     from .export import export_assembled_glb as export_assembled_glb
     from .export import export_separated_parts as export_separated_parts
@@ -27,15 +27,15 @@ def __getattr__(name: str):
         from . import export as _export
 
         return getattr(_export, name)
-    if name == "NvDiffRenderer":
-        from .common import NvDiffRenderer
+    if name == "Renderer":
+        from .common import Renderer
 
-        return NvDiffRenderer
+        return Renderer
     raise AttributeError(f"module 'partfit.pipeline' has no attribute {name!r}")
 
 
 __all__ = [
-    "NvDiffRenderer",
+    "Renderer",
     "PartExportInfo",
     "assemble_scene",
     "export_assembled_glb",

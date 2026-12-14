@@ -51,7 +51,7 @@ def test_the_command_line_comes_before_the_file_and_the_file_before_the_defaults
         used.update(settings)
         return {"pair": scene_dir.name, "total_s": 0.0, "crossings_before": 0, "crossings_after": 0}
 
-    monkeypatch.setattr(partfit.pipeline.common, "NvDiffRenderer", lambda **_: None)
+    monkeypatch.setattr(partfit.pipeline.common, "Renderer", lambda **_: None)
     monkeypatch.setattr(partfit.pipeline.pipeline, "assemble_scene", assemble)
     (tmp_path / "a.yaml").write_text(FILE, encoding="utf-8")
     scene = _scene(tmp_path, "cape", "belt", "boots")

@@ -1,4 +1,4 @@
-"""Core GPU primitives, pure-SciPy masking, voxel proxy simplification, and nvdiffrast rendering."""
+"""Core GPU primitives, pure-SciPy masking, voxel proxy simplification, and rendering."""
 from __future__ import annotations
 
 import io
@@ -15,14 +15,10 @@ from PIL import Image
 from scipy import ndimage
 from scipy.spatial import cKDTree
 
-try:
-    import nvdiffrast.torch as dr
-except ImportError:  # pragma: no cover
-    dr = None
-
 from partfit.codecs.gltf import GltfCodec
 from partfit.core.topology import join_meshes
 from partfit.core.types import Asset, Mesh
+from partfit.pipeline.raster import Drawing, neighbours
 
 _C = np.array([[1, 0, 0], [0, 0, -1], [0, 1, 0]], dtype=np.float64)
 _AX = {"+X": [1, 0, 0], "-X": [-1, 0, 0], "+Y": [0, 1, 0], "-Y": [0, -1, 0], "+Z": [0, 0, 1], "-Z": [0, 0, -1]}
@@ -152,18 +148,16 @@ def build_cardinal_axes(up: np.ndarray, fwd: np.ndarray) -> dict[str, tuple[np.n
     f = unit(fwd - u * float(np.dot(fwd, u)))
     s = unit(np.cross(u, f))
     return {"front": (s, u, -f), "back": (-s, u, f), "left": (-f, u, -s), "right": (f, u, s)}
-class NvDiffRenderer:
+class Renderer:
     def __init__(self, device: str = "cuda"):
-        if dr is None:
-            raise ImportError("nvdiffrast is required for GPU rendering.")
-        self.device, self.ctx = device, dr.RasterizeCudaContext()
+        self.device = device
     def render_views_vcol(self, verts_world: torch.Tensor, faces: torch.Tensor, vcol: torch.Tensor, norms_world: torch.Tensor | None,
                           cams: Sequence[OrthoCamera], resolution: int = 512, shade: bool = True, antialias: bool = True, bg_color: float = 0.0):
         c, a, d = self.render_poses_multiview_vcol(verts_world.unsqueeze(0), faces, vcol, norms_world.unsqueeze(0) if norms_world is not None else None,
                                                    cams, resolution=resolution, shade=shade, bg_color=bg_color, antialias=antialias)
         return c[0], a[0].unsqueeze(-1), d[0].unsqueeze(-1)
     def render_poses_multiview_vcol(self, verts_poses: torch.Tensor, faces: torch.Tensor, vcol: torch.Tensor, norms_poses: torch.Tensor | None,
-                                    cams: Sequence[OrthoCamera], resolution: int = 160, shade: bool = True, bg_color: float = 0.0, antialias: bool = False):
+                                    cams: Sequence[OrthoCamera], resolution: int = 160, shade: bool = True, bg_color: float = 0.0, antialias: bool = False, over: torch.Tensor | None = None):
         (P, Vm, _), V, dev, dt = verts_poses.shape, len(cams), verts_poses.device, verts_poses.dtype
         rs, us, ds, cs = (torch.stack([torch.tensor(getattr(c, k), device=dev, dtype=dt) for c in cams]) for k in ("right", "up", "ray", "center_3d"))
         hms, zhs = torch.tensor([0.5 * c.img_size / float(c.px_per_m) for c in cams], device=dev, dtype=dt).view(1, V, 1), torch.tensor([c.effective_z_half for c in cams], device=dev, dtype=dt).view(1, V, 1)
@@ -172,22 +166,24 @@ class NvDiffRenderer:
         vb = vcol.view(1, 1, Vm, 3).expand(P, V, Vm, 3)
         if norms_poses is not None and shade:
             vb = (vb * (0.55 + 0.45 * (norms_poses[:, None] * F.normalize(-ds * 0.85 + us * 0.50, dim=-1)[None, :, None]).sum(-1, keepdim=True).abs())).clamp(0, 1)
-        rast, _ = dr.rasterize(self.ctx, clips, faces, resolution=[resolution, resolution])
-        alp = (rast[..., 3:4] > 0).float()
-        col = dr.interpolate(vb.reshape(P * V, Vm, 3).contiguous(), rast, faces)[0] * alp + bg_color * (1.0 - alp)
+        drawn = Drawing(clips, faces, (resolution, resolution))
+        alp = (drawn.face >= 0).float()[..., None]
+        out = torch.cat([drawn.of(vb.reshape(P * V, Vm, 3)) + bg_color * (1.0 - alp), alp], -1)
         if antialias:
-            col, alp = dr.antialias(col, rast, clips, faces), dr.antialias(alp, rast, clips, faces)
-        return col.view(P, V, resolution, resolution, 3), alp[..., 0].view(P, V, resolution, resolution), rast[..., 2].view(P, V, resolution, resolution)
+            out = drawn.smooth(out, neighbours(faces, verts_poses[0]) if over is None else over)
+        out = out.view(P, V, resolution, resolution, 4)
+        return out[..., :3], out[..., 3], drawn.depth.view(P, V, resolution, resolution)
     def render_joint_scene(self, verts_list: Sequence[torch.Tensor], faces_list: Sequence[torch.Tensor], attrs_list: Sequence[torch.Tensor], cams: Sequence[OrthoCamera], resolution: int = 512, antialias: bool = True):
         v_cat, a_cat, fp, off = torch.cat(verts_list, 0), torch.cat(attrs_list, 0), [], 0
         for vi, fi in zip(verts_list, faces_list):
             fp.append(fi + off)
             off += vi.shape[0]
         f_cat, clips = torch.cat(fp, 0).contiguous(), torch.stack([cam.world_to_clip(v_cat) for cam in cams], 0).contiguous()
-        rast, _ = dr.rasterize(self.ctx, clips, f_cat, resolution=[resolution, resolution])
-        alp = (rast[..., 3:4] > 0).float()
-        out = dr.interpolate(a_cat.unsqueeze(0).expand(len(cams), -1, -1).contiguous(), rast, f_cat)[0] * alp
-        return (dr.antialias(out, rast, clips, f_cat), dr.antialias(alp, rast, clips, f_cat), rast[..., 2:3]) if antialias else (out, alp, rast[..., 2:3])
+        drawn = Drawing(clips, f_cat, (resolution, resolution))
+        out = torch.cat([drawn.of(a_cat.unsqueeze(0).expand(len(cams), -1, -1)), (drawn.face >= 0).float()[..., None]], -1)
+        if antialias:
+            out = drawn.smooth(out, neighbours(f_cat, v_cat))
+        return out[..., :-1], out[..., -1:], drawn.depth[..., None]
 def one_mesh(asset: Asset, name: str) -> Mesh:
     """All of the asset's meshes as one of that name; a single one as it is."""
     return join_meshes(asset.meshes, name) if len(asset.meshes) > 1 else asset.meshes[0]

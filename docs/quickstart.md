@@ -206,9 +206,9 @@ asset, manifest = load_separated_assembly(report["assembly_manifest"])
 To process several scenes with one `nvdiffrast` context:
 
 ```python
-from partfit import NvDiffRenderer, assemble_scene
+from partfit import Renderer, assemble_scene
 
-renderer = NvDiffRenderer(device="cuda")
+renderer = Renderer(device="cuda")
 
 for scene in ["scene_a", "scene_b"]:
     assemble_scene(scene, f"partfit_out/{scene}", ren=renderer)

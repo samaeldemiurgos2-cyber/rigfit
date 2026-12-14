@@ -4,7 +4,6 @@ from __future__ import annotations
 from dataclasses import make_dataclass
 
 import numpy as np
-import nvdiffrast.torch as dr
 import torch
 import torch.nn.functional as F
 from PIL import Image
@@ -12,6 +11,7 @@ from scipy.ndimage import distance_transform_edt
 
 from partfit.pipeline import common as C
 from partfit.pipeline.features import patches
+from partfit.pipeline.raster import Drawing, neighbours
 
 CalibratedConceptView = make_dataclass(
     "CalibratedConceptView",
@@ -36,7 +36,7 @@ def square(rgb: np.ndarray) -> np.ndarray:
     out[(side - h) // 2 : (side - h) // 2 + h, (side - w) // 2 : (side - w) // 2 + w] = rgb
     return out
 
-def see_base(base_gpu: C.GpuMesh, cams: list[C.OrthoCamera], ren: C.NvDiffRenderer) -> list[dict]:
+def see_base(base_gpu: C.GpuMesh, cams: list[C.OrthoCamera], ren: C.Renderer) -> list[dict]:
     """Per camera, the base as it sees it: a view's base_rgb, base_alpha and base_depth."""
     col, alp, dep = ren.render_views_vcol(base_gpu.verts_full, base_gpu.faces_full, base_gpu.vcol_full, base_gpu.norms_full, cams, resolution=cams[0].img_size, shade=True, antialias=False)
     return [{"base_rgb": (col[i].cpu().numpy() * 255.0).clip(0, 255).astype(np.uint8), "base_alpha": (alp[i, ..., 0] > 0.5).cpu().numpy(),
@@ -59,7 +59,7 @@ def _everywhere(col: torch.Tensor, alp: torch.Tensor, rgb: torch.Tensor, fg: tor
     return (alike + edges * slide(alp, fg) - 14.0 * slide(alp, F.relu(sdf), 1.0)) / (fg.sum((1, 2)).view(-1, 1, 1) + 1.0)
 
 def calibrate_base_to_concepts(base_gpu: C.GpuMesh, concepts: dict[str, np.ndarray], up: np.ndarray, fwd: np.ndarray,
-                               ren: C.NvDiffRenderer, img_size: int = 512, device: str = "cuda") -> dict[str, CalibratedConceptView]:
+                               ren: C.Renderer, img_size: int = 512, device: str = "cuda") -> dict[str, CalibratedConceptView]:
     vnames = [vn for vn in C.CARDINAL_VIEWS if vn in concepts]
     V, axes, up_u, rgbs, fgs = len(vnames), C.build_cardinal_axes(up, fwd), C.unit(up).astype(np.float32), [], []
     for vn in vnames:
@@ -79,13 +79,14 @@ def calibrate_base_to_concepts(base_gpu: C.GpuMesh, concepts: dict[str, np.ndarr
     rs, us, ds = (torch.stack([torch.tensor(axes[vn][k], device=device, dtype=torch.float32) for vn in vnames]) for k in (0, 1, 2))
     vp, fp, b_mid_t, z_half = base_gpu.verts_proxy, base_gpu.faces_proxy, torch.tensor(b_mid, device=device, dtype=torch.float32), max(2.5 * float(base_gpu.extent), 1.0)
     sh_vcol = (base_gpu.vcol_proxy.unsqueeze(0) * (0.55 + 0.45 * (base_gpu.norms_proxy.unsqueeze(0) * F.normalize(-ds * 0.85 + us * 0.50, dim=-1)[:, None]).sum(-1, keepdim=True).abs())).clamp(0, 1).contiguous()
+    over = neighbours(fp, vp)
     def _ren(log_s: torch.Tensor, du: torch.Tensor, dv: torch.Tensor, res: int):  # (N, V) each -> (N, V, res, res, 3) colours and (N, V, res, res) outlines
         hm, rel = (0.5 * float(img_size) / (ppm_ref * torch.exp(log_s)))[..., None], vp - b_mid_t
         x, y, z = (rs @ rel.T) / hm + du[..., None], -(us @ rel.T) / hm + dv[..., None], ((ds @ rel.T) / z_half).expand(len(du), -1, -1)
         clips = torch.stack([x, y, z, torch.ones_like(x)], -1).flatten(0, 1).contiguous()
-        rast, _ = dr.rasterize(ren.ctx, clips, fp, resolution=[res, res])
-        m = (rast[..., 3:4] > 0).float()
-        return dr.antialias(dr.interpolate(sh_vcol.repeat(len(du), 1, 1), rast, fp)[0] * m, rast, clips, fp).unflatten(0, (-1, V)), dr.antialias(m, rast, clips, fp)[..., 0].unflatten(0, (-1, V))
+        drawn = Drawing(clips, fp, (res, res))
+        out = drawn.smooth(torch.cat([drawn.of(sh_vcol.repeat(len(du), 1, 1)), (drawn.face >= 0).float()[..., None]], -1), over).unflatten(0, (-1, V))
+        return out[..., :3], out[..., 3]
     # The base may be any share of the subject, and stand anywhere in each picture. In each of many sizes, the same in all views, it starts where it explains the
     # pictures best of all places; all are refined, and the one is taken with which the bare base looks most like the pictures.
     with torch.no_grad():

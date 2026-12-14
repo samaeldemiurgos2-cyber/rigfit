@@ -32,10 +32,10 @@ def _cmd_assemble(args: argparse.Namespace) -> int:
 
     scene = {name: config.get(name, default) if getattr(args, name) is None else getattr(args, name) for name, (default, _) in SCENE.items()}
 
-    from partfit.pipeline.common import NvDiffRenderer
+    from partfit.pipeline.common import Renderer
     from partfit.pipeline.pipeline import assemble_scene
 
-    ren = NvDiffRenderer(device=args.device)
+    ren = Renderer(device=args.device)
     results = []
     for scene_dir in args.scene_dirs:
         out_dir = args.out / scene_dir.name

@@ -33,7 +33,7 @@ def layers(stacked: dict) -> list[tuple[str, str]]:
     return [(a, b) for a in over for b, n in over[a].items() if n > over.get(b, {}).get(a, 0)]
 
 
-def preview(path: Path, views: dict, base: Mesh, parts: list[Mesh], ren: C.NvDiffRenderer, device: str) -> None:
+def preview(path: Path, views: dict, base: Mesh, parts: list[Mesh], ren: C.Renderer, device: str) -> None:
     """The pictures, and under each the result seen the same way."""
     gpu = [C.build_gpu_mesh(m, m.name, center=False, device=device) for m in (base, *parts)]
     light = torch.tensor([0.35, -0.5, 0.79], device=device)  # from above, a little from the front and the side
@@ -43,7 +43,7 @@ def preview(path: Path, views: dict, base: Mesh, parts: list[Mesh], ren: C.NvDif
     Image.fromarray(np.vstack([np.hstack([v.rgb for v in views.values()]), np.hstack(below)])).save(path)
 
 
-def assemble_scene(scene_dir: str | Path, out_dir: str | Path, *, ren: C.NvDiffRenderer | None = None, device: str = "cuda",
+def assemble_scene(scene_dir: str | Path, out_dir: str | Path, *, ren: C.Renderer | None = None, device: str = "cuda",
                    output_mode: str = "assembled", part_frame: str = "local", affine: bool | Mapping[str, bool] = True, deform: float | Mapping[str, float] = 1.0,
                    img_size: int = 512, gemini_model: str | None = None, cache_dir: str | Path | None = None, contact: bool = False, warp: str = "model") -> dict:
     """Put the parts of a scene onto its base as its pictures show them, and export the result.
@@ -67,7 +67,7 @@ def assemble_scene(scene_dir: str | Path, out_dir: str | Path, *, ren: C.NvDiffR
     base_raw, base_asset, parts_raw, concepts, up_v, fwd_v = C.load_pair_scene(pdir)
     affine, deform = per_part(parts_raw, affine_setting, affine), per_part(parts_raw, deform_setting, deform)
     stiff = {pid for pid, x in deform.items() if x == 0}
-    norm, ren = C.compute_scene_normalization(base_raw), ren or C.NvDiffRenderer(device=device)
+    norm, ren = C.compute_scene_normalization(base_raw), ren or C.Renderer(device=device)
     base_norm = norm.normalize_mesh(base_raw, recenter_scene=True)
     base_gpu = C.build_gpu_mesh(base_norm, "base", center=False, proxy_faces=12000, device=device)
     part_gpus = {k: C.build_gpu_mesh(m, k, center=True, proxy_faces=8000, device=device) for k, m in parts_raw.items()}
@@ -94,19 +94,19 @@ def assemble_scene(scene_dir: str | Path, out_dir: str | Path, *, ren: C.NvDiffR
     t_s2b, t0 = time.perf_counter() - t0, time.perf_counter()
     poses, posed_norm = solve_stages3_4(base_norm, parts_raw, part_gpus, views, grounding, up_v, fwd_v, ren, affine, device=device)
     if grounding.by_looks:  # now that the parts have places, what looked like one of them far from it can be told apart, and the parts solved again
-        placed = reshape_parts(base_norm, base_gpu, posed_norm, views, grounding, ren.ctx, affine, deform, device=device)[0]
+        placed = reshape_parts(base_norm, base_gpu, posed_norm, views, grounding, affine, deform, device=device)[0]
         pictures = {vn: v.rgb if changed and warp == "image" else square(concepts[vn]) for vn, v in views.items()}
         labels = label_pictures(views, pictures, base_gpu, [part_gpus[p] for p in grounding.part_order], ren, device, [base_norm, *(placed[p] for p in grounding.part_order)])
         parts = {p: replace(grounding.parts[p], masks={vn: m == i for vn, m in labels.items()}) for i, p in enumerate(grounding.part_order, 1)}
         grounding = replace(grounding, parts=parts, label_maps=labels)
         poses, posed_norm = solve_stages3_4(base_norm, parts_raw, part_gpus, views, grounding, up_v, fwd_v, ren, affine, device=device)
     t_s34, t0 = time.perf_counter() - t0, time.perf_counter()
-    posed_norm, reshaped = reshape_parts(base_norm, base_gpu, posed_norm, views, grounding, ren.ctx, affine, deform, device=device)
+    posed_norm, reshaped = reshape_parts(base_norm, base_gpu, posed_norm, views, grounding, affine, deform, device=device)
     t_s4b, t0, stage5 = time.perf_counter() - t0, time.perf_counter(), {}
     if contact:
-        def_res = deform_contact_parts(base_norm, posed_norm, layers(stack_parts(base_norm, posed_norm, views, grounding, ren.ctx, device=device)[1]), deform, device=device)
+        def_res = deform_contact_parts(base_norm, posed_norm, layers(stack_parts(base_norm, posed_norm, views, grounding, device=device)[1]), deform, device=device)
         posed_norm, stage5 = def_res.deformed_parts, def_res.report
-    posed_norm, stacked = stack_parts(base_norm, posed_norm, views, grounding, ren.ctx, rigid=stiff, device=device)
+    posed_norm, stacked = stack_parts(base_norm, posed_norm, views, grounding, rigid=stiff, device=device)
     t_s5 = time.perf_counter() - t0
     final_parts, glb_path = [norm.denormalize_mesh(posed_norm[k]) for k in sorted(posed_norm)], odir / f"{pdir.name}_assembled.glb"
     preview(odir / "stage5_final.png", views, base_norm, list(posed_norm.values()), ren, device)

@@ -60,7 +60,7 @@ _ASK = """Find every loose part in the pictures of the complete subject. Each is
 Answer with JSON: {"parts": {"PART_1": {...}, ...}}, for each part
 - "description": a few words that describe this part and nothing else, by its colour, material and form as the subject's pictures show it
 - "boxes": for each of VIEWS the box [ymin, xmin, ymax, xmax] tightly around everything that can be seen of it, from 0 to 1000 in that picture, or [] if nothing can"""
-def _part_picture(part: C.GpuMesh, ren: C.NvDiffRenderer, size: int = 320) -> np.ndarray:
+def _part_picture(part: C.GpuMesh, ren: C.Renderer, size: int = 320) -> np.ndarray:
     """The part as given, from four sides, next to one another."""
     v = part.verts_full.detach().cpu().numpy()
     lo, hi = v.min(0), v.max(0)
@@ -71,7 +71,7 @@ def _part_picture(part: C.GpuMesh, ren: C.NvDiffRenderer, size: int = 320) -> np
         cams.append(C.OrthoCamera("part", right, np.cross(right, ray), ray, 0.5 * (lo + hi), size / float(np.linalg.norm(hi - lo)), size))
     shown = ren.render_views_vcol(part.verts_full, part.faces_full, part.vcol_full, part.norms_full, cams, resolution=size, shade=True, antialias=True, bg_color=0.94)[0]
     return np.concatenate((shown.cpu().numpy() * 255.0).clip(0, 255).astype(np.uint8), 1)
-def _call_gemini(views: dict[str, CalibratedConceptView], concepts: dict[str, np.ndarray], parts: list[C.GpuMesh], ren: C.NvDiffRenderer, model: str) -> dict:
+def _call_gemini(views: dict[str, CalibratedConceptView], concepts: dict[str, np.ndarray], parts: list[C.GpuMesh], ren: C.Renderer, model: str) -> dict:
     """Where the pictures show each part, and what it looks like there: asked with pictures of the parts, not with their names."""
     vnames, said = [v for v in C.CARDINAL_VIEWS if v in views], []
     for vn in vnames:
@@ -96,7 +96,7 @@ def _one_place(boxes: dict[str, dict[str, list[int]]], cams: dict[str, C.OrthoCa
         for p, q in itertools.combinations([p for p in boxes if boxes[p].get(a) and boxes[p].get(b)], 2):
             if not meet(p, p) and not meet(q, q) and meet(p, q) and meet(q, p):
                 boxes[p][b], boxes[q][b] = boxes[q][b], boxes[p][b]
-def ground_parts_in_concepts(views: dict[str, CalibratedConceptView], concepts: dict[str, np.ndarray], part_meshes: dict[str, Mesh], part_gpus: dict[str, C.GpuMesh], base_gpu: C.GpuMesh, ren: C.NvDiffRenderer,
+def ground_parts_in_concepts(views: dict[str, CalibratedConceptView], concepts: dict[str, np.ndarray], part_meshes: dict[str, Mesh], part_gpus: dict[str, C.GpuMesh], base_gpu: C.GpuMesh, ren: C.Renderer,
                              cache_dir: Path | None = None, gemini_model: str | None = None, device: str = "cuda") -> SceneGrounding:
     """Which pixels show which part: what the cache directory has of it, and the rest found out. ``gemini_model`` says where the parts are;
     "none": nobody does, they are found by what they look like (match.py); None: GEMINI if there is a key for it, else "none"."""

@@ -13,6 +13,7 @@ from partfit.pipeline import common as C
 from partfit.pipeline.calibrate import CalibratedConceptView, paper
 from partfit.pipeline.features import resemblance
 from partfit.pipeline.grounding import SceneGrounding
+from partfit.pipeline.raster import neighbours
 from partfit.pipeline.warp_bvh import WarpMeshBVH, warp_sdf
 
 PartPose = make_dataclass("PartPose", ["name", "rotation", "scale", "translation", ("score", float, 0.0)])
@@ -70,7 +71,7 @@ def _visual_hull_bbox(views: dict[str, CalibratedConceptView], masks: dict[str, 
         hull_c = hull_c + float(np.dot(b_mid - hull_c, fwd_u)) * fwd_u
     return hull_c.astype(np.float32), hull_ext.astype(np.float32), constr
 def _solve_single_part(pid: str, pgpu: C.GpuMesh, views: dict[str, CalibratedConceptView], masks: dict[str, np.ndarray], hull_masks: dict[str, np.ndarray], occ_masks: dict[str, np.ndarray],
-                       base_bvh: WarpMeshBVH, b_min: np.ndarray, b_max: np.ndarray, B: np.ndarray, mid_side: float, soft: bool, ren: C.NvDiffRenderer, coarse: C.NvDiffRenderer, device: str) -> PartPose:
+                       base_bvh: WarpMeshBVH, b_min: np.ndarray, b_max: np.ndarray, B: np.ndarray, mid_side: float, soft: bool, ren: C.Renderer, device: str) -> PartPose:
     vnames = [vn for vn in C.CARDINAL_VIEWS if vn in views]
     vis_v = torch.tensor([1.0 if (vn in masks and int(masks[vn].sum()) >= 20) else 0.0 for vn in vnames], device=device)
     vw = (vis_v if float(vis_v.sum()) > 0 else torch.ones(len(vnames), device=device)).view(1, len(vnames), 1, 1)
@@ -106,7 +107,7 @@ def _solve_single_part(pid: str, pgpu: C.GpuMesh, views: dict[str, CalibratedCon
         scores = []
         for R_t, s_t, t_t in zip(*(torch.tensor(a, device=device).split(48) for a in (R_bank, s_init, t_init))):
             v_b, n_b = (vp[None] @ R_t.transpose(1, 2)) * s_t[:, None, None] + t_t[:, None], nmp[None] @ R_t.transpose(1, 2)
-            col, alp, dep = coarse.render_poses_multiview_vcol(v_b, fp, vcp, n_b, cams, resolution=128, antialias=False)
+            col, alp, dep = ren.render_poses_multiview_vcol(v_b, fp, vcp, n_b, cams, resolution=128, antialias=False)
             dice, out_p, l_col, ec = _score_vis(col, alp, alp * (dep < bd128[None] + 0.015).float(), m128, o128, rgb128, sd128, gx128, gy128, 0.004, False)
             out_p = out_p + _beyond(v_b[:, sub], cams, sd128)
             pen_sdf = F.relu(-base_bvh.query_sdf(v_b[:, sub].reshape(-1, 3))[0]).clamp(max=0.15 * base_ext).view(len(R_t), -1).mean(1) / max(base_ext, 1e-4)
@@ -117,11 +118,12 @@ def _solve_single_part(pid: str, pgpu: C.GpuMesh, views: dict[str, CalibratedCon
     for idx in np.argsort(-scores):
         if len(cands) < 12 and (turn[idx, cands] > 0.45).all():
             cands.append(idx)
+    over = neighbours(fp, vp)
     m160, o160, rgb160, bd160, sd160, gx160, gy160 = _prep(160)
     def _eval(da: torch.Tensor, ls: torch.Tensor, an: torch.Tensor, tr: torch.Tensor, Rb: torch.Tensor):
         Rm, sc = C.rodrigues_t(da, max_rad=0.65) @ Rb, torch.exp(ls.clamp(-4.0, 4.0)[:, None] + an.clamp(-0.14, 0.14))
         v_b, n_b = ((vp[None] * sc[:, None]) @ Rm.transpose(1, 2)) + tr[:, None], F.normalize((nmp[None] / sc[:, None]) @ Rm.transpose(1, 2), dim=-1)
-        col, alp, dep = coarse.render_poses_multiview_vcol(v_b, fp, vcp, n_b, cams, resolution=160, antialias=True)
+        col, alp, dep = ren.render_poses_multiview_vcol(v_b, fp, vcp, n_b, cams, resolution=160, antialias=True, over=over)
         dice, out_p, l_col, ec = _score_vis(col, alp, alp * torch.sigmoid((bd160[None] - dep) / 0.008 + 1.8), m160, o160, rgb160, sd160, gx160, gy160, 0.002, True)
         out_p = out_p + _beyond(v_b[:, sub], cams, sd160)
         l_sdf = 24.0 * (F.relu(0.002 * base_ext - warp_sdf(v_b[:, sub].reshape(-1, 3), base_bvh).view(len(Rb), -1)).clamp(max=0.25 * base_ext) ** 2).mean(1) / (base_ext ** 2)
@@ -177,7 +179,7 @@ def _solve_single_part(pid: str, pgpu: C.GpuMesh, views: dict[str, CalibratedCon
     R_w = Rm[win].cpu().numpy().astype(np.float32)
     return PartPose(pid, R_w, sc[win].cpu().numpy().astype(np.float32), tr[win].cpu().numpy().astype(np.float32), float(looks[win]))
 def solve_stages3_4(base_mesh: Mesh, part_meshes: dict[str, Mesh], part_gpus: dict[str, C.GpuMesh], views: dict[str, CalibratedConceptView],
-                    grounding: SceneGrounding, up: np.ndarray, fwd: np.ndarray, ren: C.NvDiffRenderer, affine: Mapping[str, bool], device: str = "cuda") -> tuple[dict[str, PartPose], dict[str, Mesh]]:
+                    grounding: SceneGrounding, up: np.ndarray, fwd: np.ndarray, ren: C.Renderer, affine: Mapping[str, bool], device: str = "cuda") -> tuple[dict[str, PartPose], dict[str, Mesh]]:
     """The parts posed to the views. One whose ``affine`` is off keeps its proportions; any other may be sized along each of its axes on its own."""
     up_u, fwd_u = C.unit(up).astype(np.float32), C.unit(fwd).astype(np.float32)
     side_u = C.unit(np.cross(up_u, fwd_u)).astype(np.float32)
@@ -185,8 +187,7 @@ def solve_stages3_4(base_mesh: Mesh, part_meshes: dict[str, Mesh], part_gpus: di
     b_min, b_max = bv.min(0), bv.max(0)
     mid_side, base_bvh = float(0.5 * ((bv @ side_u).min() + (bv @ side_u).max())), WarpMeshBVH(bv, base_mesh.faces.astype(np.int32), device=device)
     vnames = [vn for vn in C.CARDINAL_VIEWS if vn in views]
-    # nvdiffrast keeps room for the most triangles it ever drew, for every picture drawn at once: the hundreds of small pictures of the search get a renderer that never draws a model in full detail
-    poses, coarse = {}, C.NvDiffRenderer(device=device)
+    poses = {}
     for p_idx, pid in enumerate(grounding.part_order, 1):
         pg = grounding.parts[pid]
         excl = {vn: grounding.label_maps[vn] == p_idx for vn in vnames}
@@ -198,5 +199,5 @@ def solve_stages3_4(base_mesh: Mesh, part_meshes: dict[str, Mesh], part_gpus: di
                 y0, x0, y1, x1 = box
                 bm[max(0, int(y0 * H / 1000)):min(H, int(y1 * H / 1000)), max(0, int(x0 * W / 1000)):min(W, int(x1 * W / 1000))] = True
             hull_m[vn] = excl[vn] | (occ[vn] & (pg.masks[vn] | bm))
-        poses[pid] = _solve_single_part(pid, part_gpus[pid], views, excl, hull_m, occ, base_bvh, b_min, b_max, B, mid_side, affine[pid], ren, coarse, device)
+        poses[pid] = _solve_single_part(pid, part_gpus[pid], views, excl, hull_m, occ, base_bvh, b_min, b_max, B, mid_side, affine[pid], ren, device)
     return poses, {pid: C.transform_mesh_aniso(part_meshes[pid], p.rotation, p.scale, part_gpus[pid].mid, p.translation) for pid, p in poses.items()}

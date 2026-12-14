@@ -19,7 +19,7 @@ from .core.types import (
 __version__ = "0.3.0"
 
 if TYPE_CHECKING:
-    from .pipeline.common import NvDiffRenderer as NvDiffRenderer
+    from .pipeline.common import Renderer as Renderer
     from .pipeline.export import PartExportInfo as PartExportInfo
     from .pipeline.export import export_assembled_glb as export_assembled_glb
     from .pipeline.export import export_separated_parts as export_separated_parts
@@ -41,10 +41,10 @@ def __getattr__(name: str):
         from .pipeline import export as _export
 
         return getattr(_export, name)
-    if name == "NvDiffRenderer":
-        from .pipeline.common import NvDiffRenderer
+    if name == "Renderer":
+        from .pipeline.common import Renderer
 
-        return NvDiffRenderer
+        return Renderer
     raise AttributeError(f"module 'partfit' has no attribute {name!r}")
 
 
@@ -54,7 +54,7 @@ __all__ = [
     "GltfCodec",
     "Material",
     "Mesh",
-    "NvDiffRenderer",
+    "Renderer",
     "PartExportInfo",
     "Skeleton",
     "SkinWeights",

@@ -35,7 +35,7 @@ def test_an_overlap_goes_to_the_part_it_looks_like(monkeypatch) -> None:
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="needs a GPU")
 def test_parts_that_look_the_same_are_told_apart_by_where_the_solved_scene_has_them(monkeypatch) -> None:
     from partfit.core.types import Mesh
-    from partfit.pipeline.common import NvDiffRenderer, OrthoCamera
+    from partfit.pipeline.common import OrthoCamera, Renderer
 
     n = 64
     monkeypatch.setattr(match, "_looks", lambda part, ren: None)
@@ -44,7 +44,7 @@ def test_parts_that_look_the_same_are_told_apart_by_where_the_solved_scene_has_t
     left[16:48, 8:24], right[16:48, 40:56] = True, True
     monkeypatch.setattr(match, "pieces", lambda pictures, shown, device: {"front": [torch.tensor(m, device=device) for m in (left, right)]})
     cam = OrthoCamera("front", np.float32([1, 0, 0]), np.float32([0, 1, 0]), np.float32([0, 0, -1]), np.zeros(3, np.float32), px_per_m=32.0, img_size=n)
-    views, ren = {"front": SimpleNamespace(fg=left | right, cam=cam)}, NvDiffRenderer()
+    views, ren = {"front": SimpleNamespace(fg=left | right, cam=cam)}, Renderer()
 
     def board(x0: float, x1: float, z: float) -> Mesh:
         return Mesh(np.array([[x0, -0.5, z], [x1, -0.5, z], [x1, 0.5, z], [x0, 0.5, z]]), np.array([[0, 1, 2], [0, 2, 3]]))

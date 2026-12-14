@@ -32,7 +32,7 @@ def diamond(centre, size, name: str) -> Mesh:
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="needs a GPU")
 def test_a_part_is_put_where_the_pictures_show_it(monkeypatch, tmp_path) -> None:
     body, hat = diamond((0, 0, 0), (1.0, 0.6, 2.0), "base"), diamond((0, 0, 0.9), (0.6, 0.5, 0.5), "hat")  # over its tip; z is up
-    scene, ren = tmp_path / "scene", C.NvDiffRenderer(device="cuda")
+    scene, ren = tmp_path / "scene", C.Renderer(device="cuda")
     (scene / "views").mkdir(parents=True)
     (scene / "parts_raw").mkdir()
     (scene / "meta.json").write_text(json.dumps({"up_axis": "+Y", "forward_axis": "+Z"}))

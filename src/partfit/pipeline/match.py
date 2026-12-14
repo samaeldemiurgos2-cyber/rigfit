@@ -24,7 +24,7 @@ COLOUR = 0.01  # what one step of difference in colour (CIELAB) counts for, agai
 PLACE = 0.1  # what it counts for, against the same, that the solved scene shows the part there
 
 
-def label_pictures(views: Mapping, pictures: Mapping[str, np.ndarray], base: C.GpuMesh, parts: Sequence[C.GpuMesh], ren: C.NvDiffRenderer, device: str = "cuda", posed: Sequence[Mesh] | None = None) -> dict[str, np.ndarray]:
+def label_pictures(views: Mapping, pictures: Mapping[str, np.ndarray], base: C.GpuMesh, parts: Sequence[C.GpuMesh], ren: C.Renderer, device: str = "cuda", posed: Sequence[Mesh] | None = None) -> dict[str, np.ndarray]:
     """Per view (H, W), as large as its foreground mask: 0 where it shows the base or nothing, k where it shows the k-th part.
     ``posed`` is the scene as solved so far, the base and then the parts: what it shows at a place counts as well as what the place looks like."""
     known, cut = [_looks(m, ren) for m in (base, *parts)], pieces(pictures, {vn: v.fg for vn, v in views.items()}, device)
@@ -38,7 +38,7 @@ def label_pictures(views: Mapping, pictures: Mapping[str, np.ndarray], base: C.G
     return out
 
 
-def settle(views: Mapping, pictures: Mapping[str, np.ndarray], claims: Mapping[str, np.ndarray], parts: Sequence[C.GpuMesh], ren: C.NvDiffRenderer, device: str = "cuda") -> dict[str, tuple[np.ndarray, np.ndarray]]:
+def settle(views: Mapping, pictures: Mapping[str, np.ndarray], claims: Mapping[str, np.ndarray], parts: Sequence[C.GpuMesh], ren: C.Renderer, device: str = "cuda") -> dict[str, tuple[np.ndarray, np.ndarray]]:
     """Where the masks of several parts (``claims``, per view (K, H, W)) overlap, and which part each pixel there goes to, counted from 1: of those whose masks claim it, the one it looks most like."""
     several = {vn: c.sum(0) > 1 for vn, c in claims.items() if (c.sum(0) > 1).any()}
     known = [_looks(m, ren) for m in parts] if several else []
@@ -50,7 +50,7 @@ def settle(views: Mapping, pictures: Mapping[str, np.ndarray], claims: Mapping[s
 
 
 @torch.no_grad()
-def _where(posed: Sequence[Mesh], views: Mapping, ren: C.NvDiffRenderer, device: str) -> dict[str, torch.Tensor]:
+def _where(posed: Sequence[Mesh], views: Mapping, ren: C.Renderer, device: str) -> dict[str, torch.Tensor]:
     """Per view (K, H, W): 1 where the k-th of the models is seen, the others standing where they do; the first is the base, and also stands for nothing at all."""
     verts, faces = ([torch.tensor(np.ascontiguousarray(a), dtype=kind, device=device) for a in some] for some, kind in (([m.vertices for m in posed], torch.float32), ([m.faces for m in posed], torch.int32)))
     each = [one.expand(len(v), -1) for one, v in zip(torch.eye(len(posed), device=device), verts)]
@@ -73,7 +73,7 @@ def _seen(images: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
 
 
 @torch.no_grad()
-def _looks(model: C.GpuMesh, ren: C.NvDiffRenderer) -> tuple[torch.Tensor, torch.Tensor]:
+def _looks(model: C.GpuMesh, ren: C.Renderer) -> tuple[torch.Tensor, torch.Tensor]:
     """The features and colours of every patch of the model's renderings from all around."""
     lo, hi = model.verts_full.amin(0), model.verts_full.amax(0)
     middle = 0.5 * (lo + hi)

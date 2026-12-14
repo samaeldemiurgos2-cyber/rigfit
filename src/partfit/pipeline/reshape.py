@@ -27,7 +27,6 @@ from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 
 import numpy as np
-import nvdiffrast.torch as dr
 import torch
 import torch.nn.functional as F
 from scipy.interpolate import BSpline
@@ -35,6 +34,7 @@ from scipy.interpolate import BSpline
 from partfit.core.types import Mesh
 from partfit.pipeline import common as C
 from partfit.pipeline.calibrate import see_base
+from partfit.pipeline.raster import Drawing, neighbours
 from partfit.pipeline.warp_bvh import WarpMeshBVH, warp_sdf
 
 LATTICE = 5  # control points along each axis of a part's box
@@ -130,7 +130,7 @@ class Cameras:
 
 @torch.no_grad()
 def stack(
-    meshes: Sequence[tuple[np.ndarray, np.ndarray, int, bool]], base: tuple[np.ndarray, np.ndarray], cameras: Sequence, labels: np.ndarray, size: float, ctx=None, device: str = "cuda"
+    meshes: Sequence[tuple[np.ndarray, np.ndarray, int, bool]], base: tuple[np.ndarray, np.ndarray], cameras: Sequence, labels: np.ndarray, size: float, device: str = "cuda"
 ) -> tuple[list[np.ndarray], dict]:
     """New vertices for every mesh (vertices (N, 3), faces (F, 3), label, whether it is rigid): the
     layers lie in the order the pictures show. Also the order found (the labels of the parts that
@@ -147,7 +147,6 @@ def stack(
     What is next to a moved vertex on its mesh follows, less and less.
     ROUNDS times over all pictures. labels as for reshape().
     """
-    ctx = ctx or dr.RasterizeCudaContext(device=device)
 
     def tensor(a, dtype=torch.float32):
         return torch.tensor(np.ascontiguousarray(a), dtype=dtype, device=device)
@@ -168,8 +167,8 @@ def stack(
 
     def nearest(cam, v, f):
         clip, depth = cam(v)
-        rast, _ = dr.rasterize(ctx, clip, f, resolution=[height, width])
-        return torch.where(rast[0, ..., 3] > 0, dr.interpolate(depth, rast, f)[0][0, ..., 0], torch.inf)
+        drawn = Drawing(clip, f, (height, width))
+        return torch.where(drawn.face[0] >= 0, drawn.of(depth)[0, ..., 0], torch.inf)
 
     def at(depths, clip, row, col):
         """A map of depths at vertices' own places: between the four pixels around, where those agree with the vertex's own to within LAYER."""
@@ -277,7 +276,7 @@ def descend(params: list[torch.Tensor], cost: Callable[[int], torch.Tensor]) -> 
     return max(float((k - b).abs().max()) for k, b in zip(kept, began)) / reach
 
 
-def aim(base: tuple[torch.Tensor, torch.Tensor], cameras: Sequence, labels: np.ndarray, ctx=None, device: str = "cuda", axes: np.ndarray | None = None) -> tuple[list, dict]:
+def aim(base: tuple[torch.Tensor, torch.Tensor], cameras: Sequence, labels: np.ndarray, device: str = "cuda", axes: np.ndarray | None = None) -> tuple[list, dict]:
     """The cameras, each moved and all brought to one size, to where the bare base covers the pixels the pictures give
     the base and none of those that show nothing; and what was measured on the way.
 
@@ -287,9 +286,8 @@ def aim(base: tuple[torch.Tensor, torch.Tensor], cameras: Sequence, labels: np.n
     have other proportions than in the pictures: the report's ``stretch`` says how much longer along each axis it
     should be, the size of the whole left to the cameras (and an axis no camera sees across left as it is).
     """
-    ctx = ctx or dr.RasterizeCudaContext(device=device)
     verts, faces = base[0].to(device).float(), base[1].to(device).int()
-    shows = torch.as_tensor(labels, device=device)
+    over, shows = neighbours(faces, verts), torch.as_tensor(labels, device=device)
     free = F.interpolate((shows <= 0).float()[:, None], size=(RESOLUTION, RESOLUTION), mode="area")  # no part is in the way
     want = F.interpolate((shows == 0).float()[:, None], size=(RESOLUTION, RESOLUTION), mode="area")
     area, began = want.sum().clamp(min=1.0), time.perf_counter()
@@ -301,8 +299,8 @@ def aim(base: tuple[torch.Tensor, torch.Tensor], cameras: Sequence, labels: np.n
 
     def off(_=None):
         clip = torch.cat([clip0[..., :2] * torch.exp(across @ grown).to(device)[:, None] + shifts.to(device)[:, None], clip0[..., 2:]], -1)
-        rast, _ = dr.rasterize(ctx, clip, faces, resolution=[RESOLUTION, RESOLUTION])
-        there = dr.antialias((rast[..., 3:] > 0).float(), rast, clip, faces).permute(0, 3, 1, 2)
+        drawn = Drawing(clip, faces, (RESOLUTION, RESOLUTION))
+        there = drawn.smooth((drawn.face >= 0).float()[..., None], over).permute(0, 3, 1, 2)
         return apart(there * free, want).sum() / area
 
     with torch.no_grad():
@@ -333,7 +331,6 @@ def reshape(
     labels: np.ndarray,
     outside: Callable[[torch.Tensor], torch.Tensor],
     size: float,
-    ctx=None,
     device: str = "cuda",
 ) -> tuple[list[np.ndarray], dict]:
     """New vertices for every part, and what was measured on the way.
@@ -343,7 +340,6 @@ def reshape(
     outside: signed distance of points (N, 3) to the base, negative inside, differentiable;
     size: the scene's size, in the same units as the vertices.
     """
-    ctx = ctx or dr.RasterizeCudaContext(device=device)
     cams = Cameras(cameras, device)
     kinds = sorted({p.label for p in parts})
     column = {k: i for i, k in enumerate(kinds)}
@@ -403,7 +399,7 @@ def reshape(
         mesh_faces.append(faces[i])
     starts = np.concatenate([[0], np.cumsum(counts)])
     all_faces = torch.cat([f + int(s) for f, s in zip(mesh_faces, starts)]).contiguous()
-    edges = dr.antialias_construct_topology_hash(all_faces)
+    over = neighbours(all_faces, torch.cat([torch.cat([v, v.new_full((len(v), 1), m)], 1) for m, v in enumerate([base_v, *rest])]))  # no mesh goes on into another
     face_kind = torch.cat([torch.full((len(f),), k, device=device) for f, k in zip(mesh_faces, kind_of)])
     onehot = torch.zeros(int(starts[-1]), len(kinds), device=device)
     for m, k in enumerate(kind_of):
@@ -428,20 +424,18 @@ def reshape(
         for i in range(len(parts)):
             meshes.append(moved(i, rest[i], weights[i], *shapes[i]))
         clip, depth = cams(torch.cat(meshes))
-        rast, _ = dr.rasterize(ctx, clip, all_faces, resolution=[resolution, resolution])
-        hit = rast[..., 3] > 0
-        seen_now = dr.interpolate(onehot, rast, all_faces)[0] * hit[..., None]
-        seen_now = dr.antialias(seen_now, rast, clip, all_faces, topology_hash=edges).permute(0, 3, 1, 2)
-        nearest = dr.interpolate(depth, rast, all_faces)[0][..., 0]
-        front_kind = torch.where(hit, face_kind[(rast[..., 3].long() - 1).clamp(min=0)], -2)
+        drawn = Drawing(clip, all_faces, (resolution, resolution))
+        seen_now = drawn.smooth(drawn.of(onehot), over).permute(0, 3, 1, 2)
+        nearest = drawn.of(depth)[..., 0]
+        front_kind = torch.where(drawn.face >= 0, face_kind[drawn.face.clamp(min=0)], -2)
 
         seen = apart(seen_now, want) / area
 
         front = []
         for k, (own, own_f) in enumerate(solo):
-            own_rast, _ = dr.rasterize(ctx, clip[:, own], own_f, resolution=[resolution, resolution])
-            hidden = (want_kind == kinds[k]) & (own_rast[..., 3] > 0) & (front_kind != k)
-            behind = (dr.interpolate(depth[:, own], own_rast, own_f)[0][..., 0] - nearest + margin).clamp(min=0)
+            alone = Drawing(clip[:, own], own_f, (resolution, resolution))
+            hidden = (want_kind == kinds[k]) & (alone.face >= 0) & (front_kind != k)
+            behind = (alone.of(depth[:, own])[..., 0] - nearest + margin).clamp(min=0)
             front.append((reach * (1.0 - torch.exp(-behind / reach)) * hidden).sum() / size / area[k])
 
         sunk = [base_v.new_zeros(()) for _ in parts]
@@ -481,32 +475,32 @@ def _pictures(views: dict, grounding) -> tuple[list, np.ndarray]:
     return [views[vn].cam for vn in names], np.stack([grounding.label_maps[vn] for vn in names])
 
 
-def aim_views(base_gpu: C.GpuMesh, views: dict, grounding, ren: C.NvDiffRenderer, device: str = "cuda", axes: np.ndarray | None = None) -> tuple[dict, dict]:
+def aim_views(base_gpu: C.GpuMesh, views: dict, grounding, ren: C.Renderer, device: str = "cuda", axes: np.ndarray | None = None) -> tuple[dict, dict]:
     """Stage 2b: the views, their cameras aimed at the base by the pictures' label maps (and with ``axes`` the base's proportions there, see aim())."""
     names = [vn for vn in C.CARDINAL_VIEWS if vn in views and vn in grounding.label_maps]
     labels = np.stack([np.where(grounding.label_maps[vn] > 0, grounding.label_maps[vn], np.where(views[vn].fg, 0, -1)) for vn in names])
-    cams, report = aim((base_gpu.verts_proxy, base_gpu.faces_proxy), [views[vn].cam for vn in names], labels, ren.ctx, device, axes)
+    cams, report = aim((base_gpu.verts_proxy, base_gpu.faces_proxy), [views[vn].cam for vn in names], labels, device, axes)
     return {**views, **{vn: replace(views[vn], cam=cam, **seen) for vn, cam, seen in zip(names, cams, see_base(base_gpu, cams, ren))}}, report
 
 
-def reshape_parts(base: Mesh, base_gpu: C.GpuMesh, posed: dict[str, Mesh], views: dict, grounding, ctx, affine: Mapping[str, bool],
+def reshape_parts(base: Mesh, base_gpu: C.GpuMesh, posed: dict[str, Mesh], views: dict, grounding, affine: Mapping[str, bool],
                   deform: Mapping[str, float], device: str = "cuda") -> tuple[dict[str, Mesh], dict]:
     """Stage 4b: the posed parts, moved and reshaped, as far as each one's affine and deform allow, to the pictures' label maps."""
     bv = base.vertices.astype(np.float32)
     hull = WarpMeshBVH(bv, base.faces.astype(np.int32), device=device)
     parts = [Part(i, posed[pid].vertices, C.simplify_mesh_proxy(posed[pid], target_faces=8000), affine[pid], deform[pid]) for i, pid in enumerate(grounding.part_order, 1)]
     moved, report = reshape((base_gpu.verts_proxy, base_gpu.faces_proxy), parts, *_pictures(views, grounding), lambda x: warp_sdf(x, hull),
-                            float(np.linalg.norm(bv.max(0) - bv.min(0))), ctx=ctx, device=device)
+                            float(np.linalg.norm(bv.max(0) - bv.min(0))), device=device)
     return {pid: replace(posed[pid], vertices=np.ascontiguousarray(v, dtype=np.float64)) for pid, v in zip(grounding.part_order, moved)}, report
 
 
-def stack_parts(base: Mesh, posed: dict[str, Mesh], views: dict, grounding, ctx, rigid: Collection[str] = (), device: str = "cuda") -> tuple[dict[str, Mesh], dict]:
+def stack_parts(base: Mesh, posed: dict[str, Mesh], views: dict, grounding, rigid: Collection[str] = (), device: str = "cuda") -> tuple[dict[str, Mesh], dict]:
     """Stage 5b: the layers of the parts not named in rigid, in the order the pictures show; and that order, from the innermost part out."""
     kind = {pid: (i, pid in rigid) for i, pid in enumerate(grounding.part_order, 1)}
     keys = sorted(posed)
     bv = base.vertices
     stacked, report = stack([(posed[k].vertices, posed[k].faces, *kind[k]) for k in keys], (bv, base.faces), *_pictures(views, grounding),
-                            float(np.linalg.norm(bv.max(0) - bv.min(0))), ctx=ctx, device=device)
+                            float(np.linalg.norm(bv.max(0) - bv.min(0))), device=device)
     name = dict(enumerate(grounding.part_order, 1))
     report = {"order": [name[k] for k in report["order"]], "shown_over": {name[a]: {name[b]: n for b, n in row.items() if n} for a, row in report["shown_over"].items()}}
     return {k: replace(posed[k], vertices=v, attributes={**posed[k].attributes, "NORMAL": C.compute_vertex_normals_np(v.astype(np.float32), posed[k].faces).astype(np.float64)})

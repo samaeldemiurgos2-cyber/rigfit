@@ -21,7 +21,7 @@ Three `import-linter` contracts in `.importlinter` enforce clean separation:
 | `partfit.codecs` | `partfit.core`, `pygltflib`, `trimesh`, `Pillow` | `pipeline`, `cli`, `torch`, `cv2`, `warp`, `nvdiffrast`, `bpy`, `unreal`, `bridges` |
 | `partfit` (wheel) | Declared Python + optional `[gpu]` deps | `bridges`, `bpy`, `unreal`, `igl`, `pymeshfix`, `ultralytics` |
 
-Because `partfit.__init__` lazily imports the GPU pipeline only when `assemble_scene` or `NvDiffRenderer` is accessed, importing `partfit` or running `partfit inspect` works on lightweight CPU-only environments without PyTorch or CUDA.
+Because `partfit.__init__` lazily imports the GPU pipeline only when `assemble_scene` or `Renderer` is accessed, importing `partfit` or running `partfit inspect` works on lightweight CPU-only environments without PyTorch or CUDA.
 
 ## The Assembly Pipeline
 
