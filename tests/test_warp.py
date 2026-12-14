@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 
 torch = pytest.importorskip("torch")
-pytest.importorskip("nvdiffrast")
+pytest.importorskip("warp")
 
 from partfit.core.types import Animation, Asset, Mesh, Track  # noqa: E402
 from partfit.pipeline.calibrate import CalibratedConceptView, picture  # noqa: E402

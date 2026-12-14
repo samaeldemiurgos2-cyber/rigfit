@@ -12,7 +12,7 @@ from partfit import Asset, GltfCodec
 from partfit.core.types import Mesh
 
 torch = pytest.importorskip("torch")
-pytest.importorskip("nvdiffrast")
+pytest.importorskip("warp")
 
 from partfit.pipeline import common as C  # noqa: E402
 from partfit.pipeline import grounding, solve_pose  # noqa: E402

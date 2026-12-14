@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 
 torch = pytest.importorskip("torch")
-dr = pytest.importorskip("nvdiffrast.torch")
+pytest.importorskip("warp")
 
 from partfit.pipeline.common import OrthoCamera  # noqa: E402
 from partfit.pipeline.reshape import LAYER, MARGIN, Lattice, Part, aim, reshape, stack  # noqa: E402

@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 
 torch = pytest.importorskip("torch")
-pytest.importorskip("nvdiffrast")
+pytest.importorskip("warp")
 
 from partfit.pipeline import match  # noqa: E402
 

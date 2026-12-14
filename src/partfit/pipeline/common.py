@@ -168,11 +168,12 @@ class Renderer:
             vb = (vb * (0.55 + 0.45 * (norms_poses[:, None] * F.normalize(-ds * 0.85 + us * 0.50, dim=-1)[None, :, None]).sum(-1, keepdim=True).abs())).clamp(0, 1)
         drawn = Drawing(clips, faces, (resolution, resolution))
         alp = (drawn.face >= 0).float()[..., None]
-        out = torch.cat([drawn.of(vb.reshape(P * V, Vm, 3)) + bg_color * (1.0 - alp), alp], -1)
+        col, dep = drawn.of(torch.cat([vb.reshape(P * V, Vm, 3), clips[..., 2:3]], -1)).split([3, 1], -1)
+        out = torch.cat([col + bg_color * (1.0 - alp), alp], -1)
         if antialias:
             out = drawn.smooth(out, neighbours(faces, verts_poses[0]) if over is None else over)
         out = out.view(P, V, resolution, resolution, 4)
-        return out[..., :3], out[..., 3], drawn.depth.view(P, V, resolution, resolution)
+        return out[..., :3], out[..., 3], dep.view(P, V, resolution, resolution)
     def render_joint_scene(self, verts_list: Sequence[torch.Tensor], faces_list: Sequence[torch.Tensor], attrs_list: Sequence[torch.Tensor], cams: Sequence[OrthoCamera], resolution: int = 512, antialias: bool = True):
         v_cat, a_cat, fp, off = torch.cat(verts_list, 0), torch.cat(attrs_list, 0), [], 0
         for vi, fi in zip(verts_list, faces_list):

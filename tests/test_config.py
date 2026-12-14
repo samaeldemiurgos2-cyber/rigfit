@@ -41,7 +41,7 @@ def test_config_says_what_is_wrong(text, tmp_path) -> None:
 
 
 def test_the_command_line_comes_before_the_file_and_the_file_before_the_defaults(tmp_path, monkeypatch) -> None:
-    pytest.importorskip("nvdiffrast")
+    pytest.importorskip("warp")
     import partfit.pipeline.common
     import partfit.pipeline.pipeline
 
