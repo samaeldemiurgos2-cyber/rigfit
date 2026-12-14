@@ -46,6 +46,8 @@ How well every part covers the pixels that the concept views give it: intersecti
 
 Seconds are for one scene on an RTX 3090, from its files to the exported model, without the calls to Gemini and SAM. Both versions ran alone on the same machine; v0.2 was timed on five of the scenes. The scenes' bases already fit the views, so all runs use `--warp none`.
 
+The numbers on this page were measured with `nvdiffrast`, before our own rasterizer took its place. Side by side on one machine with RTX 3090s, three runs each, the new one matches the views better (0.74 → 0.77, mean of the eleven scenes) and takes longer (47 → 58 seconds, mean of the same five).
+
 ### Any Orientation, Any Framing
 
 The same eleven scenes with the input changed, the right answer being the same:
