@@ -10,7 +10,7 @@ import torch.nn.functional as F
 
 from rigfit.core.types import Mesh
 from rigfit.pipeline import common as C
-from rigfit.pipeline.calibrate import CalibratedConceptView
+from rigfit.pipeline.calibrate import CalibratedConceptView, paper
 from rigfit.pipeline.features import resemblance
 from rigfit.pipeline.grounding import SceneGrounding
 from rigfit.pipeline.warp_bvh import WarpMeshBVH, warp_sdf
@@ -49,12 +49,11 @@ def _visual_hull_bbox(views: dict[str, CalibratedConceptView], masks: dict[str, 
         pb = (cam.center_3d[None] + ((c2[:, 0] - 0.5 * cam.img_size) / cam.px_per_m)[:, None] * cam.right[None] - ((c2[:, 1] - 0.5 * cam.img_size) / cam.px_per_m)[:, None] * cam.up[None]) @ B
         for ax, vec in enumerate((side_u, up_u, fwd_u)):
             if abs(float(np.dot(cam.ray, vec))) < 0.35:
-                axis_vals[ax].append((float(pb[:, ax].min()), float(pb[:, ax].max()), float(len(xs))))
+                axis_vals[ax].append((float(pb[:, ax].min()), float(pb[:, ax].max())))
     pmin, pmax, constr = (b_min @ B).astype(np.float32).copy(), (b_max @ B).astype(np.float32).copy(), np.zeros(3, dtype=bool)
     for ax in range(3):
         if axis_vals[ax]:
-            constr[ax], strong = True, [v for v in axis_vals[ax] if v[2] >= 0.25 * max(v[2] for v in axis_vals[ax])]
-            pmin[ax], pmax[ax] = min(v[0] for v in strong), max(v[1] for v in strong)
+            constr[ax], pmin[ax], pmax[ax] = True, min(v[0] for v in axis_vals[ax]), max(v[1] for v in axis_vals[ax])
     hull_ext, hull_c = np.maximum(pmax - pmin, 0.04 * float(np.linalg.norm(ext))), (0.5 * (pmin + pmax)) @ B.T
     if not constr[0]:
         hull_c = hull_c + (mid_side - float(np.dot(hull_c, side_u))) * side_u
@@ -147,9 +146,8 @@ def _solve_single_part(pid: str, pgpu: C.GpuMesh, views: dict[str, CalibratedCon
         Rm, tr = _ways_round(C.rodrigues_t(best_st[0], max_rad=0.65) @ R_base, sc[::4], best_st[3], 0.5 * (pgpu.verts_full.min(0).values + pgpu.verts_full.max(0).values))
         fit = torch.cat([1.0 - _eval(torch.zeros_like(some[2]), *some)[0] for some in zip(*(x.split(K) for x in (ls, an, tr, Rm)))])  # the overlap of outlines; K at a time, as in the solve
         pictures = torch.stack([views[vn].rgb_t for vn in vnames])
-        paper = torch.cat([pictures[:, 0], pictures[:, -1], pictures[:, :, 0], pictures[:, :, -1]], 1).median(1).values  # what each picture is drawn on
         base_there, base_depth = torch.stack([torch.tensor(views[vn].base_alpha, device=device) for vn in vnames]), torch.stack([views[vn].base_depth for vn in vnames])
-        ground = torch.where(base_there[..., None], torch.stack([torch.tensor(views[vn].base_rgb, device=device) for vn in vnames]).float() / 255.0, paper[:, None, None])
+        ground = torch.where(base_there[..., None], torch.stack([torch.tensor(views[vn].base_rgb, device=device) for vn in vnames]).float() / 255.0, paper(pictures)[:, None, None])
         scenes = []
         for k in range(len(Rm)):
             geo = (((pgpu.verts_full * sc[k]) @ Rm[k].T + tr[k])[None], pgpu.faces_full, pgpu.vcol_full, F.normalize((pgpu.norms_full / sc[k]) @ Rm[k].T, dim=-1)[None])

@@ -205,3 +205,46 @@ def test_analytical_ortho_visual_hull_bbox_recovers_3d_box() -> None:
     assert bool(constr.all())
     assert np.allclose(hc, 0.5 * (lo_gt + hi_gt), atol=0.03)
     assert np.allclose(he, (hi_gt - lo_gt) @ np.abs(B), atol=0.04)
+
+
+def test_models_are_coloured_by_every_material_and_however_few_triangles_they_have() -> None:
+    _require_torch()
+    import io
+
+    from PIL import Image
+
+    from rigfit.core.types import Material, Texture
+    from rigfit.pipeline import common as C
+
+    picture, png = Image.new("RGB", (64, 64), (255, 0, 0)), io.BytesIO()
+    picture.paste((0, 255, 0), (32, 0, 64, 64))
+    picture.save(png, "PNG")
+    half_red = Material({"pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}}, (Texture(png.getvalue(), "image/png"),))
+    blue = Material({"pbrMetallicRoughness": {"baseColorFactor": [0, 0, 1, 1]}})
+    v = np.array([[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0], [2, 0, 0], [3, 0, 0], [3, 1, 0]], dtype=float)
+    mesh = Mesh(v, np.array([[0, 1, 2], [0, 2, 3], [4, 5, 6]]), attributes={"TEXCOORD_0": np.float32([[0, 0], [1, 0], [1, 1], [0, 1], [0, 0], [0, 0], [0, 0]]) * 0.999},
+                materials=(half_red, blue), material_ids=np.array([0, 0, 1]))
+    gpu = C.build_gpu_mesh(mesh, "m", device="cpu")
+    x, colour = gpu.verts_full.numpy()[:, 0] + gpu.mid[0], gpu.vcol_full.numpy()
+    for lo, hi, right in ((0.0, 0.45, (1, 0, 0)), (0.55, 1.0, (0, 1, 0)), (2.0, 3.0, (0, 0, 1))):
+        assert np.allclose(colour[(x >= lo) & (x <= hi)], right, atol=0.02)
+
+
+def test_the_base_is_found_wherever_it_stands_in_a_picture() -> None:
+    _require_torch()
+    import torch
+    from scipy.ndimage import distance_transform_edt, gaussian_filter
+
+    from rigfit.pipeline.calibrate import _everywhere
+    from rigfit.pipeline.common import sobel_xy
+
+    R, rng = 64, np.random.default_rng(0)
+    colour = gaussian_filter(rng.random((R, R, 3)), (2, 2, 0)).astype(np.float32)
+    on = np.zeros((R, R), np.float32)
+    on[20:44, 24:40] = 1.0
+    drawn, moved = colour * on[..., None], [(-17, 9), (15, -20)]
+    shown, there = (np.stack([np.roll(a, m, (0, 1)) for m in moved]) for a in (drawn, on))
+    sdf = np.stack([distance_transform_edt(m == 0) - distance_transform_edt(m) for m in there]).astype(np.float32) / R
+    rgb, fg = torch.tensor(shown), torch.tensor(there)
+    at = _everywhere(torch.tensor(drawn).expand(2, -1, -1, -1), torch.tensor(on).expand(2, -1, -1), rgb, fg, torch.tensor(sdf), *sobel_xy(rgb)).flatten(1).argmax(1)
+    assert [((int(a) // 128 + 64) % 128 - 64, (int(a) % 128 + 64) % 128 - 64) for a in at] == moved

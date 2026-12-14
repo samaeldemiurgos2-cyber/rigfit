@@ -38,30 +38,32 @@ def sobel_corr(px: torch.Tensor, py: torch.Tensor, tx: torch.Tensor, ty: torch.T
     dot = (px * tx + py * ty).abs() if unsigned else (px * tx + py * ty)
     s = (lambda x: x.sum(dims)) if dims is not None else (lambda x: x.sum())
     return s(dot * w) / (torch.sqrt(s((px * px + py * py) * w) + 1e-3) * torch.sqrt(s((tx * tx + ty * ty) * w) + 1e-3))
-def extract_mesh_base_texture(mesh: Mesh, max_res: int = 1024) -> tuple[np.ndarray | None, np.ndarray]:
-    factor = np.array([0.78, 0.78, 0.78], dtype=np.float32)
-    if not mesh.materials:
-        return None, factor
-    val = mesh.material_ids[(mesh.material_ids >= 0) & (mesh.material_ids < len(mesh.materials))] if (mesh.material_ids is not None and len(mesh.material_ids)) else []
-    mt = mesh.materials[int(np.bincount(val.astype(np.int64)).argmax()) if len(val) else 0]
-    pbr = mt.definition.get("pbrMetallicRoughness", {})
-    if (bcf := pbr.get("baseColorFactor")) is not None and len(bcf) >= 3:
-        factor = np.array(bcf[:3], dtype=np.float32)
-    if (bct := pbr.get("baseColorTexture")) is not None and mt.textures and 0 <= int(bct.get("index", 0)) < len(mt.textures):
-        im = Image.open(io.BytesIO(mt.textures[int(bct.get("index", 0))].data)).convert("RGB")
-        im = im.resize((max_res, max_res), Image.Resampling.LANCZOS) if max(im.size) > max_res else im
-        return np.ascontiguousarray(np.clip(np.asarray(im, dtype=np.float32) / 255.0 * factor, 0.0, 1.0)), factor
-    return None, factor
-def bake_vertex_colors(mesh: Mesh, tex_rgb: np.ndarray | None = None, factor: np.ndarray | None = None) -> np.ndarray:
-    if factor is None:
-        tex_rgb, factor = extract_mesh_base_texture(mesh, max_res=512)
-    if tex_rgb is None or "TEXCOORD_0" not in mesh.attributes:
-        return np.broadcast_to(factor[None, :], (len(mesh.vertices), 3)).astype(np.float32).copy()
-    uv, (h, w, _) = np.asarray(mesh.attributes["TEXCOORD_0"], dtype=np.float32), tex_rgb.shape
-    u, v = np.mod(uv[:, 0], 1.0) * (w - 1), np.mod(uv[:, 1], 1.0) * (h - 1)
-    x0, y0 = np.clip(np.floor(u).astype(np.int32), 0, w - 1), np.clip(np.floor(v).astype(np.int32), 0, h - 1)
-    x1, y1, fx, fy = np.minimum(x0 + 1, w - 1), np.minimum(y0 + 1, h - 1), (u - x0)[:, None], (v - y0)[:, None]
-    return np.ascontiguousarray(((tex_rgb[y0, x0] * (1 - fx) + tex_rgb[y0, x1] * fx) * (1 - fy) + (tex_rgb[y1, x0] * (1 - fx) + tex_rgb[y1, x1] * fx) * fy).astype(np.float32))
+def _finer(v: np.ndarray, faces: np.ndarray, ids: np.ndarray, attrs: dict[str, np.ndarray], longest: float) -> tuple[np.ndarray, np.ndarray, np.ndarray, dict[str, np.ndarray]]:
+    """The same surface with every triangle that has an edge over `longest` cut in four, until none has: colours are kept per vertex, and large triangles show a texture too."""
+    while (big := np.linalg.norm(v[faces] - v[np.roll(faces, -1, 1)], axis=2).max(1) > longest).any():
+        (a, b, c), n, k = faces[big].T, len(v), int(big.sum())
+        ab, bc, ca = (np.arange(k) + n + i * k for i in range(3))
+        v, attrs = (np.concatenate([v, *((v[x] + v[y]) / 2 for x, y in ((a, b), (b, c), (c, a)))]),
+                    {key: np.concatenate([x_, *((x_[x] + x_[y]) / 2 for x, y in ((a, b), (b, c), (c, a)))]) for key, x_ in attrs.items()})
+        cut = np.concatenate([np.stack(t, 1) for t in ((a, ab, ca), (ab, b, bc), (ca, bc, c), (ab, bc, ca))])
+        faces, ids = np.concatenate([faces[~big], cut]), np.concatenate([ids[~big], np.tile(ids[big], 4)])
+    return v, faces, ids, attrs
+def vertex_colors(mesh: Mesh, faces: np.ndarray, ids: np.ndarray, attrs: dict[str, np.ndarray], max_res: int = 512) -> np.ndarray:
+    """(n, 3) the base colour of every vertex, as glTF tells it: the texture of its material, times the material's factor, times the vertex's own colour. (The last two are linear, a texture is sRGB.)"""
+    out = np.ones((len(next(iter(attrs.values()))), 3), np.float32)
+    for m in np.unique(ids):
+        vs, material = np.unique(faces[ids == m]), mesh.materials[m] if m >= 0 else None
+        pbr = material.definition.get("pbrMetallicRoughness", {}) if material else {}
+        out[vs] *= np.asarray(pbr.get("baseColorFactor", (1.0, 1.0, 1.0))[:3], np.float32) ** (1 / 2.2)
+        if (tex := pbr.get("baseColorTexture")) is not None and (uv := attrs.get(f"TEXCOORD_{tex.get('texCoord', 0)}")) is not None:
+            im = Image.open(io.BytesIO(material.textures[tex["index"]].data)).convert("RGB")
+            im.thumbnail((max_res, max_res), Image.Resampling.LANCZOS)
+            size = np.array(im.size) - 1
+            at = np.mod(uv[vs], 1.0) * size
+            out[vs] *= np.stack([ndimage.map_coordinates(band, at.T[::-1], order=1, mode="nearest") for band in np.moveaxis(np.asarray(im, np.float32) / 255.0, 2, 0)], 1)
+        if (own := attrs.get("COLOR_0")) is not None:
+            out[vs] *= np.clip(own[vs, :3], 0.0, 1.0) ** (1 / 2.2)
+    return out
 def compute_vertex_normals_np(verts: np.ndarray, faces: np.ndarray) -> np.ndarray:
     fn, vn = np.cross(verts[faces[:, 1]] - verts[faces[:, 0]], verts[faces[:, 2]] - verts[faces[:, 0]]), np.zeros_like(verts, dtype=np.float64)
     for k in range(3):
@@ -102,11 +104,13 @@ def compute_scene_normalization(base_mesh: Mesh, target_diag: float = CANONICAL_
 def build_gpu_mesh(mesh: Mesh, name: str, center: bool = True, proxy_faces: int = 10000, device: str = "cuda") -> GpuMesh:
     v_raw, f_raw = np.ascontiguousarray(mesh.vertices, dtype=np.float32), np.ascontiguousarray(mesh.faces, dtype=np.int32)
     mid = (0.5 * (v_raw.min(0) + v_raw.max(0))).astype(np.float32) if center else np.zeros(3, dtype=np.float32)
-    v_c, (tex_np, factor) = np.ascontiguousarray(v_raw - mid, dtype=np.float32), extract_mesh_base_texture(mesh, max_res=512)
-    vc_full, n_full, (vp_raw, fp) = bake_vertex_colors(mesh, tex_np, factor), compute_vertex_normals_np(v_c, f_raw), simplify_mesh_proxy(mesh, target_faces=proxy_faces)
+    v_c, size = np.ascontiguousarray(v_raw - mid, dtype=np.float32), float(np.max(v_raw.max(0) - v_raw.min(0)))
+    attrs = {k: (a / np.iinfo(a.dtype).max if a.dtype.kind == "u" else a).astype(np.float32) for k, a in mesh.attributes.items() if k.startswith(("TEXCOORD_", "COLOR_0"))}
+    v_f, f_f, ids, attrs = _finer(v_c, f_raw, mesh.material_ids, attrs | {"n": compute_vertex_normals_np(v_c, f_raw)}, size / 100)
+    vc_full, (vp_raw, fp) = vertex_colors(mesh, f_f, ids, attrs), simplify_mesh_proxy(mesh, target_faces=proxy_faces)
     vp = np.ascontiguousarray(vp_raw - mid, dtype=np.float32)
-    n_p, vc_p = compute_vertex_normals_np(vp, fp), np.ascontiguousarray(vc_full[cKDTree(v_c).query(vp, k=1)[1]], dtype=np.float32)
-    return GpuMesh(name, mesh, mid, float(np.max(v_raw.max(0) - v_raw.min(0))), *(torch.tensor(a, device=device) for a in (v_c, f_raw, n_full, vc_full, vp, fp, n_p, vc_p)))
+    n_p, vc_p = compute_vertex_normals_np(vp, fp), np.ascontiguousarray(vc_full[cKDTree(v_f).query(vp, k=1)[1]], dtype=np.float32)
+    return GpuMesh(name, mesh, mid, size, *(torch.tensor(a, device=device) for a in (v_f, np.ascontiguousarray(f_f, dtype=np.int32), attrs["n"], vc_full, vp, fp, n_p, vc_p)))
 def rodrigues_t(aa: torch.Tensor, max_rad: float | None = 0.85) -> torch.Tensor:
     ang = torch.sqrt((aa * aa).sum(-1, keepdim=True) + 1e-12)
     v = aa * (max_rad * torch.tanh(ang / max(max_rad, 1e-4)) / ang) if max_rad is not None else aa
@@ -180,11 +184,15 @@ class NvDiffRenderer:
 def one_mesh(asset: Asset, name: str) -> Mesh:
     """All of the asset's meshes as one of that name; a single one as it is."""
     return join_meshes(asset.meshes, name) if len(asset.meshes) > 1 else asset.meshes[0]
+def picture_on_grey(path: Path) -> np.ndarray:
+    """(H, W, 3) the picture; where it is transparent, grey."""
+    im = Image.open(path).convert("RGBA")
+    return np.asarray(Image.alpha_composite(Image.new("RGBA", im.size, (128, 128, 128, 255)), im).convert("RGB"))
 def load_pair_scene(pair_dir: str | Path) -> tuple[Mesh, object, dict[str, Mesh], dict[str, np.ndarray], np.ndarray, np.ndarray]:
     pdir, codec = Path(pair_dir), GltfCodec()
     meta = json.loads((pdir / "meta.json").read_text(encoding="utf-8"))
     up, fwd = _C @ np.array(_AX[meta["up_axis"]], dtype=np.float64), _C @ np.array(_AX[meta["forward_axis"]], dtype=np.float64)
-    concepts = {vn: np.array(Image.open(pdir / "views" / f"{vn}.png").convert("RGB")) for vn in CARDINAL_VIEWS if (pdir / "views" / f"{vn}.png").exists()}
+    concepts = {vn: picture_on_grey(pdir / "views" / f"{vn}.png") for vn in CARDINAL_VIEWS if (pdir / "views" / f"{vn}.png").exists()}
     base_asset = codec.read(pdir / "base.glb")
     parts = {p.stem: replace(one_mesh(codec.read(p), p.stem), name=p.stem) for p in sorted((pdir / "parts_raw").glob("*.glb"))}
     return one_mesh(base_asset, "base"), base_asset, parts, concepts, up, fwd

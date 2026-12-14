@@ -28,7 +28,7 @@ Because `rigfit.__init__` lazily imports the GPU pipeline only when `assemble_sc
 Every `.glb` in `parts_raw/` is one object and is placed once. Nothing is mirrored, split or added: for two shoulder guards, give two files.
 
 ### Stage 1 — Camera Calibration (`calibrate.py`)
-Fits an orthographic camera per concept view to the bare base mesh: a coarse search over size and height, then gradient descent on silhouettes, colours and edges (`nvdiffrast`).
+Fits an orthographic camera per concept view to the bare base mesh: in each of 28 sizes, from a tenth of a picture's height up, the base starts where it explains the picture best of all places (tried by Fourier transform) and is fitted by gradient descent on silhouettes, colours and edges (`nvdiffrast`). The size is taken with which the bare base looks most like the pictures (DINOv2). The base may be a small share of the subject, and stand elsewhere in each picture.
 
 ### Stage 2 — Parts in the Views (`grounding.py`, `segment.py`, `match.py`)
 Finds out which part every pixel of the views shows.
