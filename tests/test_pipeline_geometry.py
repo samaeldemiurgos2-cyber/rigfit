@@ -136,27 +136,30 @@ def test_rotations_and_stage5_topo_order_and_uv_welding() -> None:
     assert len(uv) == 4 and len(inv) == 6 and len(edges) == 5
 
 
-def test_ways_round_are_half_turns_that_fill_the_same_box() -> None:
+def test_a_turned_part_fills_the_same_box() -> None:
     _require_torch()
     import torch
 
-    from rigfit.pipeline.solve_pose import _ways_round
+    from rigfit.pipeline.common import rodrigues_t
+    from rigfit.pipeline.solve_pose import _turned
 
-    torch.manual_seed(0)
-    verts = torch.rand(400, 3, dtype=torch.float64) * torch.tensor([1.0, 2.0, 0.5]) + torch.tensor([0.3, -0.2, 0.7])  # a box away from the origin
-    R = torch.linalg.qr(torch.randn(3, 3, 3, dtype=torch.float64)).Q
-    R, scale, shift = R * torch.linalg.det(R)[:, None, None], torch.rand(3, 3, dtype=torch.float64) + 0.5, torch.randn(3, 3, dtype=torch.float64)
-    turned, shifted = _ways_round(R, scale, shift, 0.5 * (verts.min(0).values + verts.max(0).values))
-    assert turned.shape == (12, 3, 3) and shifted.shape == (12, 3)
-    for k in range(3):
-        boxes = []
-        for j in range(4):
-            own = ((verts * scale[k]) @ turned[4 * k + j].T + shifted[4 * k + j] - shift[k]) @ R[k]  # in the frame of the pose as it was
-            boxes.append(torch.cat([own.min(0).values, own.max(0).values]))
-            angle = torch.rad2deg(torch.arccos(((torch.trace(R[k].T @ turned[4 * k + j]) - 1.0) / 2.0).clamp(-1.0, 1.0)))
-            assert abs(float(angle) - (0.0 if j == 0 else 180.0)) < 1e-4 and abs(float(torch.linalg.det(turned[4 * k + j])) - 1.0) < 1e-9
-        assert torch.allclose(turned[4 * k], R[k]) and torch.allclose(shifted[4 * k], shift[k])
-        assert all(torch.allclose(b, boxes[0], atol=1e-9) for b in boxes[1:])
+    verts = torch.rand(50, 3, generator=torch.Generator().manual_seed(0)) * torch.tensor([1.0, 2.0, 4.0]) + torch.tensor([3.0, -1.0, 0.5])
+    R, scale, shift = rodrigues_t(torch.tensor([[0.3, -0.5, 0.2]]))[0], torch.tensor([0.9, 1.1, 1.3]), torch.tensor([0.1, 0.2, -0.3])
+    lo, hi = verts.amin(0), verts.amax(0)
+
+    def box(R: torch.Tensor, scale: torch.Tensor, shift: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        """Seen along the axes of the pose the part had before it was turned."""
+        posed = ((verts * scale) @ R.T + shift) @ was
+        return posed.amin(0), posed.amax(0)
+
+    was = R
+    expected, poses = torch.stack(box(R, scale, shift)), _turned(R, scale, shift, lo, hi, (90, 180, 270))
+    assert len(poses[0]) == 9
+    for pose in zip(*poses):
+        assert torch.linalg.det(pose[0]) > 0.999 and torch.allclose(torch.stack(box(*pose)), expected, atol=1e-4)
+    middle = (0.5 * (lo + hi) * scale) @ R.T + shift
+    for R2, scale2, shift2 in zip(*_turned(R, scale, shift, lo, hi, (30, -15))):
+        assert torch.allclose((0.5 * (lo + hi) * scale2) @ R2.T + shift2, middle, atol=1e-4)
 
 
 def test_rodrigues_t_exact_gradient_at_zero_and_sobel_corr_edge_cases() -> None:

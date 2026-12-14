@@ -1,7 +1,7 @@
 """Stages 3+4: Analytical 3D visual-hull -> a batched GPU sweep over rotations spread evenly -> Adam on the best, different ones -> the candidate that fits the part's pixels and looks like the pictures there."""
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import make_dataclass
 
 import numpy as np
@@ -23,13 +23,13 @@ def _rotations(n: int) -> np.ndarray:
     r, q, a, b = np.sqrt(s / n), np.sqrt(1 - s / n), 2 * np.pi * s / 2**0.5, 2 * np.pi * s / 1.533751168755204288118041
     x, y, z, w = r * np.sin(a), r * np.cos(a), q * np.sin(b), q * np.cos(b)
     return np.stack([1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w), 2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w), 2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)], -1).reshape(n, 3, 3).astype(np.float32)
-def _ways_round(R: torch.Tensor, scale: torch.Tensor, shift: torch.Tensor, middle: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-    """K poses of a part (x -> (x * scale) @ R.T + shift), each as it is and turned half round about each of the part's own axes through `middle`, the
-    middle of its box: (4K, 3, 3) rotations and (4K, 3) shifts, the four ways of a pose next to one another. All four fill the same box."""
-    ways = R.new_tensor([[1.0, 1.0, 1.0], [1.0, -1.0, -1.0], [-1.0, 1.0, -1.0], [-1.0, -1.0, 1.0]])  # each turn, as the diagonal of its matrix
-    turned = R[:, None] * ways[None, :, None]
-    back = (((middle * scale)[:, None] * (ways - 1.0))[:, :, None] @ turned.transpose(2, 3))[:, :, 0]  # puts the middle of the box back where it was
-    return turned.flatten(0, 1), (shift[:, None] + back).flatten(0, 1)
+def _turned(R: torch.Tensor, scale: torch.Tensor, shift: torch.Tensor, lo: torch.Tensor, hi: torch.Tensor, degrees: Sequence[float]) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """A pose of a part (x -> (x * scale) @ R.T + shift) turned about each of the part's own axes by each of the angles: rotations, scales and shifts. The middle
+    of the part's box, which goes from `lo` to `hi`, stays in its place, and the box keeps its sides there: turned by a quarter, the part is as long as it was wide."""
+    by = C.rodrigues_t((torch.eye(3, device=R.device)[None] * torch.deg2rad(torch.tensor(degrees, device=R.device))[:, None, None]).flatten(0, 1), max_rad=None)
+    size, middle, turned = (hi - lo).clamp(min=1e-6), 0.5 * (lo + hi), R @ by
+    scales = (by.transpose(1, 2) ** 2 @ (scale * size) ** 2).sqrt() / size
+    return turned, scales, (turned @ (-(middle * scales))[..., None])[..., 0] + R @ (middle * scale) + shift
 def _col_err(col: torch.Tensor, tgt: torch.Tensor) -> torch.Tensor:
     return (col - tgt).abs().mean(-1) + 0.85 * ((col - col.mean(-1, keepdim=True)) - (tgt - tgt.mean(-1, keepdim=True))).abs().mean(-1)
 def _rsz_2d(xs: list[torch.Tensor], res: int, mode: str = "nearest") -> torch.Tensor:
@@ -91,9 +91,9 @@ def _solve_single_part(pid: str, pgpu: C.GpuMesh, views: dict[str, CalibratedCon
                 _rsz_2d([torch.tensor(occ_masks[vn].astype(np.float32), device=device) for vn in vnames], res), rt,
                 _rsz_2d([views[vn].base_depth for vn in vnames], res), _rsz_2d([views[vn].sdf_out_t / float(views[vn].rgb.shape[0]) for vn in vnames], res, "bilinear"), *C.sobel_xy(rt))
     def _score_vis(col: torch.Tensor, alp: torch.Tensor, vis_a: torch.Tensor, mt: torch.Tensor, ot: torch.Tensor, rgbt: torch.Tensor, sdt: torch.Tensor, gxt: torch.Tensor, gyt: torch.Tensor, out_m: float, detach_ec: bool):
-        me = mt[None]
-        inter, fp_e = (vis_a * me * vw).sum((1, 2, 3)), (vis_a * (1.0 - me) * (1.0 - 0.96 * ot[None]) * vw).sum((1, 2, 3))
-        dice, wr = (2.0 * inter + 1.0) / (inter + fp_e + (me * vw).sum((1, 2, 3)) + 1.0), vis_a * me * vw
+        me, says = mt[None], torch.where(vw > 0, 1.0, (sdt[None] > 0).float())  # a view that shows nothing of the part cannot tell where it is, but still that it is not on the background
+        inter, fp_e = (vis_a * me * says).sum((1, 2, 3)), (vis_a * (1.0 - me) * (1.0 - 0.96 * ot[None]) * says).sum((1, 2, 3))
+        dice, wr = (2.0 * inter + 1.0) / (inter + fp_e + (me * says).sum((1, 2, 3)) + 1.0), vis_a * me * vw
         out_p, l_col = (alp * F.relu(sdt[None] + out_m)).sum((1, 2, 3)) / (alp.sum((1, 2, 3)) + 1.0), (wr * _col_err(col, rgbt[None])).sum((1, 2, 3)) / (wr.sum((1, 2, 3)) + 1.0)
         px, py = C.sobel_xy(col.reshape(-1, col.shape[2], col.shape[3], 3))
         ec = C.sobel_corr(px.view_as(alp), py.view_as(alp), gxt[None], gyt[None], wr.detach() if detach_ec else wr, (1, 2, 3), unsigned=True)
@@ -117,12 +117,8 @@ def _solve_single_part(pid: str, pgpu: C.GpuMesh, views: dict[str, CalibratedCon
     for idx in np.argsort(-scores):
         if len(cands) < 12 and (turn[idx, cands] > 0.45).all():
             cands.append(idx)
-    R_cand, s_c, t_c, K = R_bank[cands], s_init[cands], t_init[cands], len(cands)
     m160, o160, rgb160, bd160, sd160, gx160, gy160 = _prep(160)
-    R_base, d_aa, aniso = torch.tensor(R_cand, device=device), torch.zeros((K, 3), device=device, requires_grad=True), torch.zeros((K, 3), device=device, requires_grad=soft)
-    log_s, trans = torch.tensor(np.log(np.clip(s_c, 1e-3, 1e3)), device=device, dtype=torch.float32, requires_grad=True), torch.tensor(t_c, device=device, requires_grad=True)
-    opt, n_st, best_per, best_st = torch.optim.Adam([d_aa, log_s, trans] + ([aniso] if soft else []), lr=0.012), 60, torch.full((K,), 1e9, device=device), [t.detach().clone() for t in (d_aa, log_s, aniso, trans)]
-    def _eval(da: torch.Tensor, ls: torch.Tensor, an: torch.Tensor, tr: torch.Tensor, Rb: torch.Tensor = R_base):
+    def _eval(da: torch.Tensor, ls: torch.Tensor, an: torch.Tensor, tr: torch.Tensor, Rb: torch.Tensor):
         Rm, sc = C.rodrigues_t(da, max_rad=0.65) @ Rb, torch.exp(ls.clamp(-4.0, 4.0)[:, None] + an.clamp(-0.14, 0.14))
         v_b, n_b = ((vp[None] * sc[:, None]) @ Rm.transpose(1, 2)) + tr[:, None], F.normalize((nmp[None] / sc[:, None]) @ Rm.transpose(1, 2), dim=-1)
         col, alp, dep = coarse.render_poses_multiview_vcol(v_b, fp, vcp, n_b, cams, resolution=160, antialias=True)
@@ -130,38 +126,55 @@ def _solve_single_part(pid: str, pgpu: C.GpuMesh, views: dict[str, CalibratedCon
         out_p = out_p + _beyond(v_b[:, sub], cams, sd160)
         l_sdf = 24.0 * (F.relu(0.002 * base_ext - warp_sdf(v_b[:, sub].reshape(-1, 3), base_bvh).view(len(Rb), -1)).clamp(max=0.25 * base_ext) ** 2).mean(1) / (base_ext ** 2)
         return 1.0 - dice, 10.0 * out_p, l_col, ec, l_sdf, 0.8 * (an ** 2).mean(1)
-    for step in range(n_st):
-        for pg in opt.param_groups:
-            pg["lr"] = 0.0012 + 0.5 * (0.012 - 0.0012) * (1.0 + np.cos(np.pi * step / n_st))
-        opt.zero_grad()
-        l_dice, l_out, l_col, ec, l_sdf, l_reg = _eval(d_aa, log_s, aniso, trans)
-        per = 2.0 * l_dice + l_out + 1.85 * l_col + 0.10 * (1.0 - ec) + l_sdf + l_reg
-        per.sum().backward()
-        opt.step()
+    def _refine(R_base: torch.Tensor, sizes: torch.Tensor, places: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+        """The rotations, sizes along the part's axes and places that gradient descent makes of those given, and how well their outlines overlap the part's pixels."""
+        K, n_st = len(R_base), 60
+        d_aa = torch.zeros((K, 3), device=device, requires_grad=True)
+        sides = sizes.clamp(1e-3, 1e3).log()
+        log_s, trans = sides.mean(1).requires_grad_(True), places.clone().requires_grad_(True)
+        aniso = ((sides - sides.mean(1, keepdim=True)).clamp(-0.14, 0.14) * soft).requires_grad_(soft)
+        opt, best_per, best_st = torch.optim.Adam([d_aa, log_s, trans] + ([aniso] if soft else []), lr=0.012), torch.full((K,), 1e9, device=device), [t.detach().clone() for t in (d_aa, log_s, aniso, trans)]
+        for step in range(n_st):
+            for pg in opt.param_groups:
+                pg["lr"] = 0.0012 + 0.5 * (0.012 - 0.0012) * (1.0 + np.cos(np.pi * step / n_st))
+            opt.zero_grad()
+            l_dice, l_out, l_col, ec, l_sdf, l_reg = _eval(d_aa, log_s, aniso, trans, R_base)
+            per = 2.0 * l_dice + l_out + 1.85 * l_col + 0.10 * (1.0 - ec) + l_sdf + l_reg
+            per.sum().backward()
+            opt.step()
+            with torch.no_grad():
+                if (imp := torch.isfinite(per) & (per < best_per)).any():
+                    best_per = torch.where(imp, per, best_per)
+                    for j, t in enumerate((d_aa, log_s, aniso, trans)):
+                        best_st[j][imp] = t[imp]
         with torch.no_grad():
-            if (imp := torch.isfinite(per) & (per < best_per)).any():
-                best_per = torch.where(imp, per, best_per)
-                for j, t in enumerate((d_aa, log_s, aniso, trans)):
-                    best_st[j][imp] = t[imp]
-    # Outlines tell where a part is and how large, not which way round: what is drawn on it tells that. Turned half round about one of its own axes a
-    # part fills the same box, so every fitted candidate is tried all four ways round where it stands. Each is drawn in full detail over the base, and
-    # the one taken both overlaps the part's pixels and looks like the pictures there: the product of the two shares is highest for it.
-    with torch.no_grad():
-        ls, an = best_st[1].repeat_interleave(4, 0), best_st[2].repeat_interleave(4, 0)
-        sc = torch.exp(ls.clamp(-4.0, 4.0)[:, None] + an.clamp(-0.14, 0.14))
-        Rm, tr = _ways_round(C.rodrigues_t(best_st[0], max_rad=0.65) @ R_base, sc[::4], best_st[3], 0.5 * (pgpu.verts_full.min(0).values + pgpu.verts_full.max(0).values))
-        fit = torch.cat([1.0 - _eval(torch.zeros_like(some[2]), *some)[0] for some in zip(*(x.split(K) for x in (ls, an, tr, Rm)))])  # the overlap of outlines; K at a time, as in the solve
-        pictures = torch.stack([views[vn].rgb_t for vn in vnames])
-        base_there, base_depth = torch.stack([torch.tensor(views[vn].base_alpha, device=device) for vn in vnames]), torch.stack([views[vn].base_depth for vn in vnames])
-        ground = torch.where(base_there[..., None], torch.stack([torch.tensor(views[vn].base_rgb, device=device) for vn in vnames]).float() / 255.0, paper(pictures)[:, None, None])
+            return C.rodrigues_t(best_st[0], max_rad=0.65) @ R_base, torch.exp(best_st[1].clamp(-4.0, 4.0)[:, None] + best_st[2].clamp(-0.14, 0.14)), best_st[3], 1.0 - _eval(*best_st, R_base)[0]
+    pictures, seen = torch.stack([views[vn].rgb_t for vn in vnames]), vis_v > 0
+    shown = torch.stack([torch.tensor(masks[vn], device=device) for vn in vnames])
+    base_there, base_depth = torch.stack([torch.tensor(views[vn].base_alpha, device=device) for vn in vnames]), torch.stack([views[vn].base_depth for vn in vnames])
+    ground = torch.where(base_there[..., None], torch.stack([torch.tensor(views[vn].base_rgb, device=device) for vn in vnames]).float() / 255.0, paper(pictures)[:, None, None])
+    @torch.no_grad()
+    def _looks(Rm: torch.Tensor, sc: torch.Tensor, tr: torch.Tensor, fit: torch.Tensor) -> torch.Tensor:
+        """How good each pose is: drawn in full detail over the base it should both overlap the part's pixels and look like the pictures there, so it is the product of the two shares."""
         scenes = []
         for k in range(len(Rm)):
             geo = (((pgpu.verts_full * sc[k]) @ Rm[k].T + tr[k])[None], pgpu.faces_full, pgpu.vcol_full, F.normalize((pgpu.norms_full / sc[k]) @ Rm[k].T, dim=-1)[None])
             col, alp, dep = ren.render_poses_multiview_vcol(*geo, cams, resolution=pictures.shape[1], antialias=False)
             scenes.append(torch.where(((alp[0] > 0.5) & (dep[0] < base_depth))[..., None], col[0], ground))
-        seen = vis_v > 0
-        looks = fit * resemblance(pictures[seen], torch.stack([torch.tensor(masks[vn], device=device) for vn in vnames])[seen], torch.stack(scenes)[:, seen])
-        win = int(torch.argmax(looks))  # where no picture shows the part, the candidate the sweep ranked first
+        return fit * resemblance(pictures[seen], shown[seen], torch.stack(scenes)[:, seen])
+    # Outlines tell where a part is and how large, not which way round: what is drawn on it tells that. The rotations tried are far apart, and a part that
+    # is round or square about an axis is not led by its outline to the right turn about it. So the best is turned all the way round each of its own
+    # axes, every turn is fitted in its place, and the best of them all is turned again by less and less.
+    R, size, place = (torch.tensor(a[cands], device=device) for a in (R_bank, s_init, t_init))
+    poses = [_refine(R, size[:, None].expand(-1, 3), place)]
+    looks, box = _looks(*poses[0]), (pgpu.verts_full.amin(0), pgpu.verts_full.amax(0))
+    for degrees in (range(30, 360, 30), (-15, 15), (-7.5, 7.5)):
+        best = [torch.cat(x)[int(looks.argmax())] for x in zip(*poses)]
+        for some in zip(*(x.split(len(cands)) for x in _turned(*best[:3], *box, degrees))):
+            poses.append(_refine(*some))
+            looks = torch.cat([looks, _looks(*poses[-1])])
+    Rm, sc, tr, _ = (torch.cat(x) for x in zip(*poses))
+    win = int(torch.argmax(looks))  # where no picture shows the part, the candidate the sweep ranked first
     R_w = Rm[win].cpu().numpy().astype(np.float32)
     return PartPose(pid, R_w, sc[win].cpu().numpy().astype(np.float32), tr[win].cpu().numpy().astype(np.float32), float(looks[win]))
 def solve_stages3_4(base_mesh: Mesh, part_meshes: dict[str, Mesh], part_gpus: dict[str, C.GpuMesh], views: dict[str, CalibratedConceptView],
