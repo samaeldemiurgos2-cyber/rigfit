@@ -52,27 +52,31 @@ Works on characters, creatures, vehicles, and props, no rules, and no manual pla
 
 ## How It Works
 
+PartFit treats assembly as a **multi-view inverse rendering** problem: it optimizes the pose and shape of existing meshes so their projections match the reference images. Its [differentiable rasterizer](src/partfit/pipeline/raster.py) uses NVIDIA Warp to compute triangle visibility and silhouettes, and PyTorch to propagate image-space errors back to 3D parameters.
+
 ```text
-  Turnaround Views ──▶ [1] Ortho Camera Calibration
+  Views + base mesh ──▶ [1] Orthographic camera calibration          ~4 s
                              │
                              ▼
-  Unplaced Parts   ──▶ [2] Parts in the Views (Gemini boxes + SAM masks)
+  Unplaced meshes   ──▶ [2] Per-view segmentation and part matching ~18 s
                              │
                              ▼
-                       [3] Pose Search (576 rotations) + Differentiable Refinement
+                        [3] Per-part pose search and refinement     ~27 s
                              │
                              ▼
-                       [4] Joint Reshaping to the Views (affine + B-spline lattice)
+                        [4] Joint pose and shape optimization        ~4 s
                              │
                              ▼
-                       [5] Layer Ordering & Export ──▶ GLB
+                        [5] Layer ordering and export ──▶ GLB        ~5 s
 ```
 
-1. **Camera Calibration** — Fits orthographic turnaround cameras (`front`, `left`, `back`, `right`) to the base mesh via differentiable silhouette, color and edge alignment, and stretches the base along its axes when the views show other proportions (`--warp`).
-2. **Parts in the Views** — One Gemini call boxes each part in every view; SAM 3.1 (hosted) or SAM 2.1 (local) turns the boxes into masks. Pixels claimed twice go to the part they look most like (DINOv2). Without a Gemini key, SAM 2.1 cuts the views into pieces, which are matched to the parts by DINOv2 and color, and once more when the parts are placed.
-3. **Pose Search & Refinement** — Renders each part in 576 evenly spread rotations, refines the best by gradient descent through a [differentiable rasterizer](src/partfit/pipeline/raster.py), and picks the one that both covers the part's pixels and looks like them (DINOv2). The winner is then turned all the way round its own axes and compared again, so that parts face the right way.
-4. **Joint Reshaping** — Moves, turns, sizes and gently bends all parts together until the rendered scene shows what the views show. `--affine` and `--deform` set, per part, whether proportions may change and how far it may bend; with both at 0 a part keeps its exact shape.
-5. **Layer Ordering & Export** — Puts stacked layers in the order the views show, and exports a modular `.glb` preserving the original skeleton and IBMs. `--contact` also resolves remaining mesh crossings.
+The chart scales one Mech run's five stage times to the [**58 s average**](docs/benchmarks.md#all-scenes-v02-to-v03). The split is illustrative, not a measured breakdown: the Mech run used local SAM 2.1, while the benchmark excludes Gemini and SAM calls.
+
+1. **Camera calibration** — PartFit estimates orthographic scale and translation for each view by aligning the rendered base mesh with reference silhouettes, colors, and edges.
+2. **Segmentation and matching** — Gemini predicts per-part bounding boxes in one call per scene. SAM 3.1 (hosted) or SAM 2.1 (local) converts them to masks. DINOv2 patch features and color resolve overlaps. Without Gemini, PartFit uses the same appearance cues to match local SAM regions to mesh renders, then repeats the matching after an initial fit.
+3. **Pose estimation** — PartFit refines the cameras against the visible base and optionally corrects axis-wise proportion differences (`--warp`). It then uses each part's masks across views to estimate 3D bounds, scores 576 candidate rotations, and refines up to 12 distinct poses with Adam. Combining silhouette overlap with DINOv2 similarity distinguishes orientations with nearly identical outlines.
+4. **Joint optimization** — PartFit renders all parts together and minimizes the mismatch between visible part labels and target masks across views. Each part has a pose, a uniform scale, and a cubic B-spline lattice. Separate strain penalties limit affine changes (`--affine`) and local deformation (`--deform`). Setting both to zero preserves shape.
+5. **Layer ordering and export** — With `--contact`, PartFit accepts mesh adjustments only if they reduce triangle crossings. It then uses the visible labels along camera rays to order overlapping surfaces and exports a single GLB or separate GLBs with `assembly.json`, preserving the base rig and animations.
 
 See [docs/architecture.md](docs/architecture.md) for layer boundaries and module details.
 
