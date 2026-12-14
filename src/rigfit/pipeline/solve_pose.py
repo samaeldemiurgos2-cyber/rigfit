@@ -164,15 +164,14 @@ def _solve_single_part(pid: str, pgpu: C.GpuMesh, views: dict[str, CalibratedCon
         return fit * resemblance(pictures[seen], shown[seen], torch.stack(scenes)[:, seen])
     # Outlines tell where a part is and how large, not which way round: what is drawn on it tells that. The rotations tried are far apart, and a part that
     # is round or square about an axis is not led by its outline to the right turn about it. So the best is turned all the way round each of its own
-    # axes, every turn is fitted in its place, and the best of them all is turned again by less and less.
+    # axes, every turn is fitted in its place, and the best of them all is turned again, by less than from one turn to the next.
     R, size, place = (torch.tensor(a[cands], device=device) for a in (R_bank, s_init, t_init))
     poses = [_refine(R, size[:, None].expand(-1, 3), place)]
     looks, box = _looks(*poses[0]), (pgpu.verts_full.amin(0), pgpu.verts_full.amax(0))
-    for degrees in (range(30, 360, 30), (-15, 15), (-7.5, 7.5)):
+    for degrees in (range(30, 360, 30), (-15, -7.5, 7.5, 15)):
         best = [torch.cat(x)[int(looks.argmax())] for x in zip(*poses)]
-        for some in zip(*(x.split(len(cands)) for x in _turned(*best[:3], *box, degrees))):
-            poses.append(_refine(*some))
-            looks = torch.cat([looks, _looks(*poses[-1])])
+        poses.append(_refine(*_turned(*best[:3], *box, degrees)))
+        looks = torch.cat([looks, _looks(*poses[-1])])
     Rm, sc, tr, _ = (torch.cat(x) for x in zip(*poses))
     win = int(torch.argmax(looks))  # where no picture shows the part, the candidate the sweep ranked first
     R_w = Rm[win].cpu().numpy().astype(np.float32)
