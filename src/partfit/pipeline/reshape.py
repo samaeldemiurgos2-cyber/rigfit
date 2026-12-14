@@ -42,14 +42,14 @@ STEPS = 100
 RESOLUTION = 256
 SCALES = 5  # the label images are compared at this many resolutions, each half the one before
 RATE = 0.004  # first step, as a share of a part's size, or of half a picture for a camera
-AFFINE = 0.5  # what unit strain costs if it is the same in all of a part, against the part missing all of its pixels
-DEFORM = 0.5  # what it costs beyond that, against the same, for a part whose deform is 1
-FRONT = 20.0  # what being hidden by the scene's whole size costs, against the same
-OUTSIDE = 20.0  # what sinking into the base by the scene's whole size costs, against the same
+AFFINE = 1.5  # what unit strain costs if it is the same in all of a part, against the part missing all of its pixels
+DEFORM = 1.5  # what it costs beyond that, against the same, for a part whose deform is 1
+FRONT = 60.0  # what being hidden by the scene's whole size costs, against the same
+OUTSIDE = 60.0  # what sinking into the base by the scene's whole size costs, against the same
 REACH = 0.05  # a part hidden deeper than this share of the scene's size is behind something for real
 MARGIN = 0.002  # how far in front, how far outside, and how far apart stacked layers are, as a share of the scene's size
 LAYER = 0.012  # surfaces closer than this share of the scene's size lie on one another
-FOLLOW = 12  # how many vertices away a moved surface still pulls its surroundings along
+FOLLOW = 12  # how many vertices away a moved surface still pulls its surroundings along, at least
 ROUNDS = 2  # how often every picture gets to put the layers in order
 
 
@@ -142,9 +142,9 @@ def stack(
     farther): first the other parts, in the order the pictures show them over one another most
     often, then the back faces of the part shown, then its front faces. The other parts are laid
     flat into their places, and MARGIN under the part shown if that is rigid and in front of the
-    ground (which takes them into the ground, by less than MARGIN, where the rigid part lies that
+    ground (which takes them into the ground, by about MARGIN at most, where the rigid part lies that
     close on it); a soft part shown only comes forward where it lay deeper.
-    What is next to a moved vertex on its mesh follows, less and less.
+    What is next to a moved vertex on its mesh follows, less and less, and at least so far that no edge rises by more than its length.
     ROUNDS times over all pictures. labels as for reshape().
     """
 
@@ -159,7 +159,9 @@ def stack(
             e = torch.unique(torch.sort(same[f.long()][:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2), 1)[0], dim=0)
             e = torch.cat([e, e.flip(1)])
             count = int(same.max()) + 1
-            graphs[i] = (same, e[:, 0], e[:, 1], count, torch.zeros(count, device=device).index_add_(0, e[:, 0], torch.ones(len(e), device=device)).clamp(min=1))
+            place = torch.zeros(count, 3, device=device).index_copy_(0, same, v)
+            degree = torch.zeros(count, device=device).index_add_(0, e[:, 0], torch.ones(len(e), device=device)).clamp(min=1)
+            graphs[i] = (same, e[:, 0], e[:, 1], count, degree, (place[e[:, 0]] - place[e[:, 1]]).norm(dim=1))
     base_v, base_f = tensor(base[0]), tensor(base[1], torch.int32)
     shows = tensor(labels, torch.long)
     height, width = shows.shape[-2:]
@@ -213,7 +215,7 @@ def stack(
         for view in range(len(cameras)):
             cam, shown, top, rigid, floor, begin, there, on_ground, inside = looked_at(view)
             stacked = sum(inside.values(), torch.zeros_like(shown))
-            for i, (same, src, dst, count, degree) in graphs.items():
+            for i, (same, src, dst, count, degree, far) in graphs.items():
                 k, v, f = kinds[i], verts[i], faces[i].long()
                 clip, depth = cam(v)
                 col = ((clip[0, :, 0] * 0.5 + 0.5) * width).long().clamp(0, width - 1)
@@ -235,11 +237,13 @@ def stack(
                     give = need
                     for _ in range(FOLLOW):
                         give = torch.maximum(need, torch.zeros(count, device=device).index_add_(0, src, give[dst]) / degree)
+                    while not torch.equal(give, more := give.scatter_reduce(0, src, give[dst] - far, "amax")):  # FOLLOW vertices are no way at all on a fine mesh, and the surface would tear
+                        give = more
                     return give
 
                 back = torch.zeros(count, device=device).scatter_reduce_(0, same, move.clamp(min=0), "amax", include_self=False)
                 forth = torch.zeros(count, device=device).scatter_reduce_(0, same, (-move).clamp(min=0), "amax", include_self=False)
-                give = torch.where(back > 0, back, torch.where(forth > 0, -forth, followed(back) - followed(forth)))  # what has to move, moves all the way
+                give = followed(back) - followed(forth)
                 verts[i] = v + give[same][:, None] * cam.ray[0, 0]
     return [v.cpu().numpy().astype(np.float64) for v in verts], {"order": order, "shown_over": over}
 
