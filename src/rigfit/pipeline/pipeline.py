@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import time
 from collections.abc import Mapping
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -14,12 +15,13 @@ from rigfit.config import WARPS, save_config
 from rigfit.core.types import Mesh
 from rigfit.pipeline import common as C
 from rigfit.pipeline import export as E
-from rigfit.pipeline.calibrate import calibrate_base_to_concepts
+from rigfit.pipeline.calibrate import calibrate_base_to_concepts, square
 from rigfit.pipeline.deform import deform_contact_parts
 from rigfit.pipeline.freedom import affine as affine_setting
 from rigfit.pipeline.freedom import deform as deform_setting
 from rigfit.pipeline.freedom import per_part
 from rigfit.pipeline.grounding import ground_parts_in_concepts
+from rigfit.pipeline.match import label_pictures
 from rigfit.pipeline.reshape import aim_views, reshape_parts, stack_parts
 from rigfit.pipeline.solve_pose import solve_stages3_4
 from rigfit.pipeline.warp import needed, stretch_asset, stretch_pictures
@@ -91,6 +93,13 @@ def assemble_scene(scene_dir: str | Path, out_dir: str | Path, *, ren: C.NvDiffR
             views, aimed = aim_views(base_gpu, views, grounding, ren, device=device)
     t_s2b, t0 = time.perf_counter() - t0, time.perf_counter()
     poses, posed_norm = solve_stages3_4(base_norm, parts_raw, part_gpus, views, grounding, up_v, fwd_v, ren, affine, device=device)
+    if grounding.by_looks:  # now that the parts have places, what looked like one of them far from it can be told apart, and the parts solved again
+        placed = reshape_parts(base_norm, base_gpu, posed_norm, views, grounding, ren.ctx, affine, deform, device=device)[0]
+        pictures = {vn: v.rgb if changed and warp == "image" else square(concepts[vn]) for vn, v in views.items()}
+        labels = label_pictures(views, pictures, base_gpu, [part_gpus[p] for p in grounding.part_order], ren, device, [base_norm, *(placed[p] for p in grounding.part_order)])
+        parts = {p: replace(grounding.parts[p], masks={vn: m == i for vn, m in labels.items()}) for i, p in enumerate(grounding.part_order, 1)}
+        grounding = replace(grounding, parts=parts, label_maps=labels)
+        poses, posed_norm = solve_stages3_4(base_norm, parts_raw, part_gpus, views, grounding, up_v, fwd_v, ren, affine, device=device)
     t_s34, t0 = time.perf_counter() - t0, time.perf_counter()
     posed_norm, reshaped = reshape_parts(base_norm, base_gpu, posed_norm, views, grounding, ren.ctx, affine, deform, device=device)
     t_s4b, t0, stage5 = time.perf_counter() - t0, time.perf_counter(), {}

@@ -134,7 +134,7 @@ What the masks made from it are worth, compared with our best ones (IoU, mean ov
 | Gemini and SAM 2.1 | 0.84 | 0 |
 | `--gemini-model none` | 0.70 | 2 |
 
-In the finished models the difference is larger: the parts match the pictures to 0.47 without Gemini, to 0.75 with it and SAM 3.1. Without Gemini one of the eleven scenes came within 0.05 of the result with it. It fails where a part looks like what it covers, such as face armour on a horse.
+In the finished models the difference is larger: the parts match the pictures to 0.55 without Gemini, to 0.75 with it and SAM 3.1. Without Gemini one of the eleven scenes came within 0.05 of the result with it. It fails where a part looks like what it covers, such as face armour on a horse.
 
 ### Outputs
 

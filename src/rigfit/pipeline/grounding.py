@@ -23,7 +23,8 @@ from rigfit.pipeline.segment import post_json
 FORMAT = 7  # of what is saved of this stage: what was saved in another is found out anew
 # boxes: per view [ymin, xmin, ymax, xmax], of 1000, where the VLM gave one; masks: per view, what SAM took from it
 PartGrounding = make_dataclass("PartGrounding", ["name", "description", ("boxes", dict, field(default_factory=dict)), ("masks", dict, field(default_factory=dict))])
-SceneGrounding = make_dataclass("SceneGrounding", ["parts", "part_order", "label_maps"])
+# by_looks: nobody said where the parts are, they were found by what they look like (match.py)
+SceneGrounding = make_dataclass("SceneGrounding", ["parts", "part_order", "label_maps", ("by_looks", bool, False)])
 
 def _rsz(m: np.ndarray, size: int, is_bool: bool = True) -> np.ndarray:
     arr = m if m.shape == (size, size) else np.asarray(Image.fromarray((m.astype(np.uint8) * 255) if is_bool else m.astype(np.uint8)).resize((size, size), Image.Resampling.NEAREST))
@@ -104,7 +105,7 @@ def ground_parts_in_concepts(views: dict[str, CalibratedConceptView], concepts: 
     gp, mp, rp = ((cache_dir / f) if cache_dir else None for f in ("stage2_grounding.json", "stage2_masks.npz", "stage2_gemini_raw.json"))
     if gp and mp and gp.exists() and mp.exists() and (meta := json.loads(gp.read_text(encoding="utf-8"))).get("format") == FORMAT and meta["part_order"] == part_order and gemini_model in (None, meta["gemini_model"]):
         npz = np.load(mp)
-        return SceneGrounding({p: PartGrounding(p, **meta["parts"][p], masks={vn: _rsz(npz[f"union__{p}__{vn}"], sz) for vn in vnames}) for p in part_order}, part_order, {vn: _rsz(npz[f"label__{vn}"], sz, False) for vn in vnames})
+        return SceneGrounding({p: PartGrounding(p, **meta["parts"][p], masks={vn: _rsz(npz[f"union__{p}__{vn}"], sz) for vn in vnames}) for p in part_order}, part_order, {vn: _rsz(npz[f"label__{vn}"], sz, False) for vn in vnames}, meta["gemini_model"] == "none")
     raw = json.loads(rp.read_text(encoding="utf-8")) if rp and rp.exists() else {}
     raw = raw if raw.get("format") == FORMAT and gemini_model in (None, raw["model"]) else {}  # what another model said is not what was asked for
     asked = raw.get("model") or gemini_model or (GEMINI if _gemini_key() else "none")
@@ -143,4 +144,4 @@ def ground_parts_in_concepts(views: dict[str, CalibratedConceptView], concepts: 
         gp.parent.mkdir(parents=True, exist_ok=True)
         gp.write_text(json.dumps({"format": FORMAT, "gemini_model": asked, "masks_by": masks_by, "part_order": part_order, "parts": {p: {"description": g.description, "boxes": g.boxes} for p, g in parts.items()}}, indent=2), encoding="utf-8")
         np.savez_compressed(mp, **{f"label__{vn}": lmaps[vn].astype(np.uint8) for vn in vnames}, **{f"union__{p}__{vn}": g.masks[vn] for p, g in parts.items() for vn in vnames})
-    return SceneGrounding(parts, part_order, lmaps)
+    return SceneGrounding(parts, part_order, lmaps, asked == "none")

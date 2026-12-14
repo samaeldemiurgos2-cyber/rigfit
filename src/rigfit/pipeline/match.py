@@ -2,7 +2,8 @@
 
 Where the masks of several parts overlap, this settles whose a pixel is. And it can do without a VLM altogether: SAM 2.1 cuts every
 picture into pieces, prompted by nothing but a grid of points, and each piece goes to the 3D model, a part or the bare base, whose
-renderings look most like it. That costs nothing and sends nothing anywhere, but it takes a part for the base where the two look alike (armour shaped like the head under it): see docs/quickstart.md.
+renderings look most like it. Once the parts are solved from that, their places tell more, and it is done again with them. That costs nothing and sends nothing anywhere, but it takes a part for the base where
+the two look alike (armour shaped like the head under it): see docs/quickstart.md.
 """
 
 from __future__ import annotations
@@ -13,20 +14,23 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 
+from rigfit.core.types import Mesh
 from rigfit.pipeline import common as C
 from rigfit.pipeline.features import patches
 from rigfit.pipeline.segment import pieces
 
 SIDES, TURNS, SIZE = 24, 4, 448  # a model is rendered from so many directions, so many ways up each, so large
 COLOUR = 0.01  # what one step of difference in colour (CIELAB) counts for, against the cosine between features
+PLACE = 0.1  # what it counts for, against the same, that the solved scene shows the part there
 
 
-def label_pictures(views: Mapping, pictures: Mapping[str, np.ndarray], base: C.GpuMesh, parts: Sequence[C.GpuMesh], ren: C.NvDiffRenderer, device: str = "cuda") -> dict[str, np.ndarray]:
-    """Per view (H, W), as large as its foreground mask: 0 where it shows the base or nothing, k where it shows the k-th part."""
+def label_pictures(views: Mapping, pictures: Mapping[str, np.ndarray], base: C.GpuMesh, parts: Sequence[C.GpuMesh], ren: C.NvDiffRenderer, device: str = "cuda", posed: Sequence[Mesh] | None = None) -> dict[str, np.ndarray]:
+    """Per view (H, W), as large as its foreground mask: 0 where it shows the base or nothing, k where it shows the k-th part.
+    ``posed`` is the scene as solved so far, the base and then the parts: what it shows at a place counts as well as what the place looks like."""
     known, cut = [_looks(m, ren) for m in (base, *parts)], pieces(pictures, {vn: v.fg for vn, v in views.items()}, device)
-    out = {}
+    there, out = _where(posed, views, ren, device) if posed else {}, {}
     for vn, view in views.items():
-        alike, shown = _alike(pictures[vn], view.fg, known, device), torch.tensor(view.fg, device=device)
+        alike, shown = _alike(pictures[vn], view.fg, known, device) + PLACE * there.get(vn, 0.0), torch.tensor(view.fg, device=device)
         labels = torch.where(shown, alike.argmax(0), 0)
         for piece in sorted(cut[vn], key=lambda m: -int(m.sum())):  # every pixel goes with the smallest piece it is in
             labels[piece] = alike[:, piece].mean(1).argmax()
@@ -43,6 +47,15 @@ def settle(views: Mapping, pictures: Mapping[str, np.ndarray], claims: Mapping[s
         alike = _alike(pictures[vn], views[vn].fg, known, device).masked_fill(~torch.tensor(claims[vn], device=device), -torch.inf)
         out[vn] = there, alike.argmax(0).cpu().numpy()[there] + 1
     return out
+
+
+@torch.no_grad()
+def _where(posed: Sequence[Mesh], views: Mapping, ren: C.NvDiffRenderer, device: str) -> dict[str, torch.Tensor]:
+    """Per view (K, H, W): 1 where the k-th of the models is seen, the others standing where they do; the first is the base, and also stands for nothing at all."""
+    verts, faces = ([torch.tensor(np.ascontiguousarray(a), dtype=kind, device=device) for a in some] for some, kind in (([m.vertices for m in posed], torch.float32), ([m.faces for m in posed], torch.int32)))
+    each = [one.expand(len(v), -1) for one, v in zip(torch.eye(len(posed), device=device), verts)]
+    seen = ren.render_joint_scene(verts, faces, each, [v.cam for v in views.values()], resolution=next(iter(views.values())).cam.img_size, antialias=False)[0].permute(0, 3, 1, 2)
+    return dict(zip(views, torch.cat([1 - seen[:, 1:].sum(1, keepdim=True), seen[:, 1:]], 1)))
 
 
 def _lab(rgb: torch.Tensor) -> torch.Tensor:

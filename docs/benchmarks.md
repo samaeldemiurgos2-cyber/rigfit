@@ -77,7 +77,7 @@ v0.3 overlaps more than v0.2, most of all where clothes lie on one another, as o
 | | v0.2 | v0.3 |
 |---|---:|---:|
 | Packages in `rigfit[gpu]` | 10 | 4 (`torch`, `warp-lang`, `timm`, `transformers`) |
-| Lines of Python in `src/` | 12,988 | 4,673 |
+| Lines of Python in `src/` | 12,988 | 4,697 |
 
 `nvdiffrast` is installed separately for both.
 
