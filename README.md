@@ -8,7 +8,7 @@
 [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/weilueluo/rigfit/blob/main/demos/colab_rigfit.ipynb)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-38BDF8.svg)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB.svg)](pyproject.toml)
-[paper coming soon]()
+[paper]()
 
 </div>
 
@@ -16,9 +16,9 @@ https://github.com/user-attachments/assets/eefd81e3-84b7-4841-ba00-e34dd623e0f0
 
 ---
 
-## Updates
+## News
 
-- [2026/12/14] **v0.3.0** — parts match the reference images much better (**0.56 → 0.75** overlap, mean of 11 scenes), **3× faster** (143 s → 50 s per scene), and **4** GPU dependencies instead of 10.
+- [2026/12/14] **v0.3.0** improved quality (**0.56 → 0.75** avg), **3× faster** (143s → 50s), and removed 6 dependencies
 
 ---
 
@@ -26,7 +26,7 @@ https://github.com/user-attachments/assets/eefd81e3-84b7-4841-ba00-e34dd623e0f0
 
 ![Concept images plus base model and unplaced 3D parts assembled by rigfit](docs/img/pipeline_hero.jpg)
 
-Works on characters, creatures, vehicles, and props — **no templates, no rigging rules, and no manual placement.**
+Works on characters, creatures, vehicles, and props, no rules, and no manual placement.
 
 ---
 
@@ -41,7 +41,6 @@ Works on characters, creatures, vehicles, and props — **no templates, no riggi
 | Method | Ranger Match ↑ | Warhorse Match ↑ | Mech Match ↑ | Notes |
 |---|---:|---:|---:|---|
 | **RigFit (Ours)** | **0.85** | **0.79** | **0.78** | Parts sit where the images show them, the right way round and the right size |
-| RigFit v0.2 | 0.72 | 0.41 | 0.53 | Parts too large, too small or turned round |
 | Raw Placement | 0.20 | 0.12 | 0.16 | Heavy clipping and mis-scaled parts |
 | Blender SW + DT | 0.32 | 0.22 | 0.11 | Shrinkwrap crushes armor and cloth into the base |
 | RSWT + ARAP | 0.27 | 0.09 | 0.16 | High clipping and heavy surface distortion |

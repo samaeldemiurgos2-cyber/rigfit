@@ -23,7 +23,6 @@ How well every part covers the pixels that the concept views give it: intersecti
 | Method | Ranger ↑ | Warhorse ↑ | Mech ↑ | Notes |
 |---|---:|---:|---:|---|
 | **RigFit (Ours)** | **0.85** | **0.79** | **0.78** | Mean of three runs |
-| RigFit v0.2 | 0.72 | 0.41 | 0.53 | |
 | Raw Placement | 0.20 | 0.12 | 0.16 | Initial placement with severe clipping and mis-scaling |
 | Blender SW + DT | 0.32 | 0.22 | 0.11 | Shrinkwrap crushes armor plates and cloth straight into the base mesh |
 | RSWT + ARAP | 0.27 | 0.09 | 0.16 | Severe clipping and 106%–210% surface strain |
@@ -65,12 +64,11 @@ Exact bidirectional edge-triangle intersections against the full base mesh and b
 |---|---:|---:|---:|
 | RigFit (Ours) | 62,592 | 13,354 | 16,735 |
 | RigFit (Ours), `--contact` | 42,712 | 6,289 | 14,748 |
-| RigFit v0.2 | 9,985 | 10,417 | 9,080 |
 | Raw Placement | 41,219 | 20,581 | 28,262 |
 | Blender SW + DT | 172,251 | 100,231 | 80,256 |
 | RSWT + ARAP | 199,525 | 31,807 | 76,865 |
 
-v0.3 overlaps more than v0.2, most of all where clothes lie on one another, as on the Ranger. It puts what the views show first: its parts lie as close to the body and to one another as drawn, and close layers cut into each other. Most of it is out of sight, since the layers are put in the order the views show. `--contact` trades some of the match for fewer overlaps: 0.84 | 0.78 | 0.78 on the same three scenes.
+Parts overlap most where clothes lie on one another, as on the Ranger, and more than in v0.2 (9,985 | 10,417 | 9,080). RigFit puts what the views show first: its parts lie as close to the body and to one another as drawn, and close layers cut into each other. Most of it is out of sight, since the layers are put in the order the views show. `--contact` trades some of the match for fewer overlaps: 0.84 | 0.78 | 0.78 on the same three scenes.
 
 ## Dependencies
 
