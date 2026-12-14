@@ -126,15 +126,15 @@ Any Gemini model that takes pictures can be named with `--gemini-model`. These w
 
 Box match: how well its boxes overlap the true extent of the parts (IoU, mean over the ten scenes all of them answered). The first three are close enough that their order may change from run to run; `gemini-3.8-flash` was the cheapest of the five.
 
-What the masks made from it are worth, compared with our best ones (IoU per part, mean over eleven scenes with 42 parts; the SAM 3.1 row was measured with `gemini-4-neon`):
+What the masks made from it are worth, compared with our best ones (IoU, mean over the parts of eleven scenes, 51 files):
 
 | | Match | Parts not found |
 |---|---|---|
-| Gemini and SAM 3.1 | 0.92 | 0 |
+| Gemini and SAM 3.1 | 0.91 | 0 |
 | Gemini and SAM 2.1 | 0.84 | 0 |
-| `--gemini-model none` | 0.70 | 3 |
+| `--gemini-model none` | 0.70 | 2 |
 
-In the finished models the difference is larger: the parts match the pictures to 0.57 without Gemini, to 0.75 with it and SAM 3.1. Without Gemini four of the eleven scenes were about as good as with it. It fails where a part looks like what it covers, such as face armour on a horse.
+In the finished models the difference is larger: the parts match the pictures to 0.47 without Gemini, to 0.75 with it and SAM 3.1. Without Gemini one of the eleven scenes came within 0.05 of the result with it. It fails where a part looks like what it covers, such as face armour on a horse.
 
 ### Outputs
 

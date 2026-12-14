@@ -1,35 +1,88 @@
 # Benchmarks
 
-Quantitative comparison of `rigfit` across three dense multi-part Tripo H3.5 PBR benchmarks spanning distinct topologies — a humanoid character (**Ranger**, 4 parts), a quadruped (**Warhorse**, 3 parts), and a hard-surface walker (**Mech**, 3 parts) — with zero per-asset tuning.
+`rigfit` on eleven public scenes of AI-generated concept views and Tripo H3.5 PBR parts: characters, creatures, a mech, a vehicle, a spacecraft and furniture, 3 to 6 parts each, all with the same settings.
 
 ## Visual Comparisons
 
-### Humanoid Ranger (4 parts)
+### Humanoid Ranger
 
 ![Ranger comparison across Concept, RigFit (Ours), Raw, Blender SW+DT, and RSWT+ARAP](img/compare_ranger.jpg)
 
-### Quadruped Warhorse (3 parts)
+### Quadruped Warhorse
 
 ![Warhorse comparison across Concept, RigFit (Ours), Raw, Blender SW+DT, and RSWT+ARAP](img/compare_warhorse.jpg)
 
-### Mech Walker (3 parts)
+### Mech Walker
 
 ![Mech comparison across Concept, RigFit (Ours), Raw, Blender SW+DT, and RSWT+ARAP](img/compare_mech.jpg)
 
-## Exact Intersection Comparison
+## Match to the Views
 
-All methods are evaluated with exact bidirectional edge-triangle intersection counts against the **full unculled base mesh** and between all part pairs. Every exported `rigfit` GLB passes Khronos `glTF-Validator` with 0 errors and preserves the untouched original skeleton and PBR materials.
+How well every part covers the pixels that the concept views give it: intersection over union, over all four views together, as a mean over the parts; 1 is perfect. Each result is seen through cameras fitted to it. The pixels of the parts are our best masks (SAM 3.1), the same for every method.
 
-| Method | Ranger Intersections ↓ | Warhorse Intersections ↓ | Mech Intersections ↓ | Reduction vs. Raw | Notes |
-|---|---:|---:|---:|---:|---|
-| **RigFit (Ours)** | **8,577** | **6,021** | **9,714** | **65%–79%** | 0% rigid geometry distortion; preserves hard-surface detail & proportions |
-| Raw Placement | 39,594 | 28,565 | 27,419 | — | Initial unoptimized placement with severe clipping and mis-scaling |
-| Blender SW + DT | 172,251 | 100,231 | 80,256 | −193% to −335% | Shrinkwrap crushes armor plates and cloth straight into the base mesh |
-| RSWT + ARAP | 198,094 | 31,794 | 72,711 | −11% to −400% | Severe clipping and 106%–210% surface strain |
+| Method | Ranger ↑ | Warhorse ↑ | Mech ↑ | Notes |
+|---|---:|---:|---:|---|
+| **RigFit (Ours)** | **0.85** | **0.79** | **0.77** | Mean of three runs |
+| RigFit v0.2 | 0.72 | 0.41 | 0.53 | |
+| Raw Placement | 0.20 | 0.12 | 0.16 | Initial placement with severe clipping and mis-scaling |
+| Blender SW + DT | 0.32 | 0.22 | 0.11 | Shrinkwrap crushes armor plates and cloth straight into the base mesh |
+| RSWT + ARAP | 0.27 | 0.09 | 0.16 | Severe clipping and 106%–210% surface strain |
 
-## Key Takeaways
+### All Scenes, v0.2 to v0.3
 
-- **65%–96% fewer intersections across every topology.** Unlike shrinkwrap or uniform ARAP solvers that collapse hard-surface plates and hollow sleeves onto the base mesh, `rigfit` separates rigid similarity clearance from volumetric cage contact adaptation.
-- **Zero species templates or rig heuristics.** The exact same 5-stage pipeline runs on humanoids, quadrupeds, stylized characters, vehicles, and mechs without species presets, bone-name mapping, or manual per-part rules.
-- **Why exact intersection counts are non-zero on tightly seated rigid attachments.** Rigid parts (e.g., boots sheathing shins, saddles seated on tack, armor pauldrons overlapping shoulders) stay strictly undistorted under `Sim(3)` clearance rather than floating off the body or crushing flat.
+| Scene | v0.2 ↑ | v0.3 ↑ | v0.2 seconds ↓ | v0.3 seconds ↓ |
+|---|---:|---:|---:|---:|
+| Ranger | 0.72 | 0.85 | 182 | 38 |
+| Warhorse | 0.41 | 0.79 | 84 | 24 |
+| Mech | 0.53 | 0.77 | 105 | 31 |
+| Chibi Mage | 0.73 | 0.87 | 134 | 35 |
+| Winged Dragon | 0.44 | 0.67 | – | 30 |
+| Fox Samurai | 0.44 | 0.76 | – | 37 |
+| Armored Bear | 0.63 | 0.76 | – | 42 |
+| Cyber Hound | 0.59 | 0.70 | – | 29 |
+| Starfighter | 0.66 | 0.76 | – | 34 |
+| Off-Road Truck | 0.38 | 0.54 | 118 | 30 |
+| Royal Throne | 0.61 | 0.71 | – | 33 |
+| **Mean** | **0.56** | **0.75** | **124** | **31** (of the same five) |
+
+Seconds are for one scene on an RTX 3090 Ti, from its files to the exported model, without the calls to Gemini and SAM. Both versions ran alone on the same machine; v0.2 was timed on five of the scenes. The scenes' bases already fit the views, so all runs use `--warp none`.
+
+### Any Orientation, Any Framing
+
+The same eleven scenes with the input changed, the right answer being the same:
+
+| Input | v0.3 ↑ |
+|---|---:|
+| As given | 0.75 |
+| Every part turned by a random rotation | 0.74 |
+| Every picture shrunk to 70 % and moved, each view elsewhere | 0.73 |
+
+## Mesh Overlaps
+
+Exact bidirectional edge-triangle intersections against the full base mesh and between all pairs of parts.
+
+| Method | Ranger ↓ | Warhorse ↓ | Mech ↓ |
+|---|---:|---:|---:|
+| RigFit (Ours) | 71,814 | 12,898 | 14,901 |
+| RigFit (Ours), `--contact` | 48,937 | 5,441 | 13,322 |
+| RigFit v0.2 | 9,985 | 10,417 | 9,080 |
+| Raw Placement | 41,219 | 20,581 | 28,262 |
+| Blender SW + DT | 172,251 | 100,231 | 80,256 |
+| RSWT + ARAP | 199,525 | 31,807 | 76,865 |
+
+v0.3 overlaps more than v0.2, most of all where clothes lie on one another, as on the Ranger. It puts what the views show first: its parts lie as close to the body and to one another as drawn, and close layers cut into each other. Most of it is out of sight, since the layers are put in the order the views show. `--contact` trades some of the match for fewer overlaps: 0.84 | 0.79 | 0.77 on the same three scenes.
+
+## Dependencies
+
+| | v0.2 | v0.3 |
+|---|---:|---:|
+| Packages in `rigfit[gpu]` | 10 | 4 (`torch`, `warp-lang`, `timm`, `transformers`) |
+| Lines of Python in `src/` | 12,988 | 4,673 |
+
+`nvdiffrast` is installed separately for both.
+
+## Notes
+
+- **No species templates or rig heuristics.** The same pipeline runs on humanoids, quadrupeds, stylized characters, vehicles, and mechs without species presets, bone-name mapping, or manual per-part rules.
+- **Still hard.** Thin or small parts that the views barely show, such as the truck's side steps and the dragon's helm, match worst.
 - **Failed physics baselines excluded from the visual plates.** Standard cloth/IPC simulators (`Blender Cloth Collision` timed out at >58 min / 16–19 GiB RAM; `pyuipc` GPU IPC rejected all 3 initial states due to 21k–41k starting penetrations) could not process raw AI-generated overlapping assemblies at all.

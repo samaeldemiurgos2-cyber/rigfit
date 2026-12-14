@@ -16,6 +16,12 @@ https://github.com/user-attachments/assets/eefd81e3-84b7-4841-ba00-e34dd623e0f0
 
 ---
 
+## Updates
+
+- [2026/12/14] **v0.3.0** — parts match the reference images much better (**0.56 → 0.75** overlap, mean of 11 scenes), **4× faster** (124 s → 31 s per scene), and **4** GPU dependencies instead of 10.
+
+---
+
 ## What It Does
 
 ![Concept images plus base model and unplaced 3D parts assembled by rigfit](docs/img/pipeline_hero.jpg)
@@ -32,40 +38,41 @@ Works on characters, creatures, vehicles, and props — **no templates, no riggi
 
 ![Mech comparison across Concept, RigFit (Ours), Raw, Blender SW+DT, and RSWT+ARAP](docs/img/compare_mech.jpg)
 
-| Method | Ranger Overlaps ↓ | Warhorse Overlaps ↓ | Mech Overlaps ↓ | Notes |
+| Method | Ranger Match ↑ | Warhorse Match ↑ | Mech Match ↑ | Notes |
 |---|---:|---:|---:|---|
-| **RigFit (Ours)** | **8,577** | **6,021** | **9,714** | 65%–96% fewer mesh overlaps; rigid parts keep their exact shape |
-| Raw Placement | 39,594 | 28,565 | 27,419 | Heavy clipping and mis-scaled parts |
-| Blender SW + DT | 172,251 | 100,231 | 80,256 | Shrinkwrap crushes armor and cloth into the base |
-| RSWT + ARAP | 198,094 | 31,794 | 72,711 | High clipping and heavy surface distortion |
+| **RigFit (Ours)** | **0.85** | **0.79** | **0.77** | Parts sit where the images show them, the right way round and the right size |
+| RigFit v0.2 | 0.72 | 0.41 | 0.53 | Parts too large, too small or turned round |
+| Raw Placement | 0.20 | 0.12 | 0.16 | Heavy clipping and mis-scaled parts |
+| Blender SW + DT | 0.32 | 0.22 | 0.11 | Shrinkwrap crushes armor and cloth into the base |
+| RSWT + ARAP | 0.27 | 0.09 | 0.16 | High clipping and heavy surface distortion |
 
-<sub>Fewer mesh overlaps (clipping) is better. Measured as exact triangle intersections against the full base mesh. See [docs/benchmarks.md](docs/benchmarks.md) for details.</sub>
+<sub>How well every part covers the pixels the images give it (IoU over all views, 1 is perfect). Mesh overlaps and all eleven scenes are in [docs/benchmarks.md](docs/benchmarks.md).</sub>
 
 ---
 
 ## How It Works
 
 ```text
-  Turnaround Views ──▶ [1] Ortho Camera Calibration + Diffeomorphic Base Warp
+  Turnaround Views ──▶ [1] Ortho Camera Calibration
                              │
                              ▼
-  Unplaced Parts   ──▶ [2] Multi-View 3D Grounding & Geometry Typing
+  Unplaced Parts   ──▶ [2] Parts in the Views (Gemini boxes + SAM masks)
                              │
                              ▼
-                       [3] Dense DINOv2 + Closed-Form Ortho PnP / RANSAC
+                       [3] Pose Search (576 rotations) + Differentiable Refinement (nvdiffrast)
                              │
                              ▼
-                       [4] Differentiable Joint Pose Optimization (nvdiffrast)
+                       [4] Joint Reshaping to the Views (affine + B-spline lattice)
                              │
                              ▼
-                       [5] Rigid-Preserving Contact Fitting (Warp BVH + ipctk) ──▶ GLB
+                       [5] Layer Ordering & Export ──▶ GLB
 ```
 
-1. **Camera Calibration & Base Warp** — Fits orthographic turnaround cameras (`front`, `left`, `back`, `right`) to the base mesh via differentiable silhouette alignment (`nvdiffrast`), and applies a regularized diffeomorphic 3D B-spline warp when concept proportions differ from the base.
-2. **Multi-View 3D Grounding & Geometry Typing** — Segments parts across views (VLM grounding + local SAM 2), enforces 3D visual-hull consistency, extracts front-to-back layer order and bilateral mirror pairs, and classifies each part as `rigid` vs. `draped_shell` from 3D/2D geometry.
-3. **Global `SO(3)` Initialization** — Matches dense multi-view DINOv2 patch descriptors from each unplaced part against the grounded concept regions and solves closed-form orthographic PnP + RANSAC to recover global orientation without local minima.
-4. **Joint Typed Pose Optimization** — Jointly optimizes all parts via differentiable silhouette, depth, and layer-order rendering (`nvdiffrast`) under an Augmented Lagrangian objective: strict `Sim(3)` on rigid/mirrored parts, bounded anisotropy on draped shells, and deterministic best-iterate rollback.
-5. **Rigid-Preserving Contact Fitting & Export** — Clears rigid-part collisions via symmetric `Sim(3)` micro-clearance against Warp GPU BVH signed distances (0% shape distortion), adapts only colliding zones of draped shells via a rest-anchored volumetric B-spline cage + exact C++ `ipctk` crossing polish, and exports a Khronos-validated modular `.glb` preserving the original skeleton and IBMs.
+1. **Camera Calibration** — Fits orthographic turnaround cameras (`front`, `left`, `back`, `right`) to the base mesh via differentiable silhouette, color and edge alignment (`nvdiffrast`), and stretches the base along its axes when the views show other proportions (`--warp`).
+2. **Parts in the Views** — One Gemini call boxes each part in every view; SAM 3.1 (hosted) or SAM 2.1 (local) turns the boxes into masks. Pixels claimed twice go to the part they look most like (DINOv2). Without a Gemini key, SAM 2.1 pieces are matched to the parts by DINOv2 alone.
+3. **Pose Search & Refinement** — Renders each part in 576 evenly spread rotations, refines the best by gradient descent through `nvdiffrast`, and picks the one that both covers the part's pixels and looks like them (DINOv2), so that nothing ends up the wrong way round.
+4. **Joint Reshaping** — Moves, turns, sizes and gently bends all parts together until the rendered scene shows what the views show. `--affine` and `--deform` set, per part, whether proportions may change and how far it may bend; with both at 0 a part keeps its exact shape.
+5. **Layer Ordering & Export** — Puts stacked layers in the order the views show, and exports a modular `.glb` preserving the original skeleton and IBMs. `--contact` also resolves remaining mesh crossings.
 
 See [docs/architecture.md](docs/architecture.md) for layer boundaries and module details.
 
@@ -88,15 +95,15 @@ Neither key is required, but both make the result better. How well the pixels of
 
 | Gemini | SAM | Match | Parts not found |
 |---|---|---|---|
-| **yes** | **3.1 (`FAL_KEY`)** | **0.92** | 0 of 42 |
-| yes | 2.1 (local) | 0.84 | 0 of 42 |
-| no | 2.1 (local) | 0.70 | 3 of 42 |
+| **yes** | **3.1 (`FAL_KEY`)** | **0.91** | 0 of 51 |
+| yes | 2.1 (local) | 0.84 | 0 of 51 |
+| no | 2.1 (local) | 0.70 | 2 of 51 |
 
 `--gemini-model` chooses the model; [the quickstart ranks them](docs/quickstart.md#gemini-models).
 
 ### Run
 
-Prepare a folder with orthographic turnaround views (`front`, `left`, `back`, `right`) and one part (or left/right mirror pair) per `.glb`:
+Prepare a folder with orthographic turnaround views (`front`, `left`, `back`, `right`) and one object per `.glb`. Each is placed once, so two boots are two files:
 
 ```text
 my_scene/
@@ -117,8 +124,8 @@ rigfit inspect output_dir/my_scene/my_scene_assembled.glb
 rigfit assemble my_scene --out output_dir --output-mode parts
 rigfit inspect output_dir/my_scene/assembly.json
 
-# Let the parts deform more if an inner layer still pokes through an outer one (default 1)
-rigfit assemble my_scene --out output_dir --deform 2
+# Let the cape bend more, and keep the sword's exact shape (default: every part may bend a little)
+rigfit assemble my_scene --out output_dir --deform cape=3 sword=0 --affine sword=0
 ```
 
 Or from Python:
@@ -149,8 +156,8 @@ https://github.com/user-attachments/assets/72e9bedb-f522-4503-81c0-85163b269047
 ## Documentation
 
 - [Quickstart](docs/quickstart.md) — setup, scene folder format, CLI options, and Python API
-- [Architecture](docs/architecture.md) — 5-stage pipeline design and module boundaries
-- [Benchmarks](docs/benchmarks.md) — full Ranger, Warhorse, and Mech benchmark details
+- [Architecture](docs/architecture.md) — pipeline design and module boundaries
+- [Benchmarks](docs/benchmarks.md) — eleven scenes, other methods, speed, and mesh overlaps
 
 ## License
 
