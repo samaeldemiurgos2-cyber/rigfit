@@ -21,7 +21,7 @@ Issues = "https://github.com/weilueluo/partfit/issues"
 [project.optional-dependencies]
 gpu = [
     "torch>=2.3",
-    "warp-lang>=1.4",
+    "warp-lang>=1.7",
     "timm>=1.0",
     "transformers>=4.56",
 ]

@@ -17,7 +17,7 @@ Interactive web demo for [PartFit](https://github.com/weilueluo/partfit): place 
 
 ## Hardware & Requirements
 
-- **ZeroGPU / CUDA GPU Space (T4 / L4 / A10G)** with `nvdiffrast` installed for running the assembly (`partfit assemble`).
+- **ZeroGPU / CUDA GPU Space (T4 / L4 / A10G)** for running the assembly (`partfit assemble`).
 - Set `GEMINI_API_KEY` (strongly recommended) and `FAL_KEY` (recommended) under **Settings → Variables and secrets**: they find the parts in the views far more reliably. Without them everything runs on the Space's GPU.
 - **CPU fallback:** On CPU hardware without a GPU, you can still load the synthetic example scene, stage inputs, and inspect `.glb` meshes.
 
@@ -32,10 +32,9 @@ Interactive web demo for [PartFit](https://github.com/weilueluo/partfit): place 
 
 ```bash
 pip install -r requirements.txt
-pip install --no-build-isolation git+https://github.com/NVlabs/nvdiffrast.git
 python app.py
 ```
 
 ## License
 
-`partfit` and this Space app are licensed under [Apache-2.0](https://github.com/weilueluo/partfit/blob/main/LICENSE). Differentiable rendering uses NVIDIA `nvdiffrast`, installed separately under its non-commercial research license.
+`partfit` and this Space app are licensed under [Apache-2.0](https://github.com/weilueluo/partfit/blob/main/LICENSE).

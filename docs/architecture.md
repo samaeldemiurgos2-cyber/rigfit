@@ -17,8 +17,8 @@ Three `import-linter` contracts in `.importlinter` enforce clean separation:
 
 | Layer | Allowed | Forbidden |
 |---|---|---|
-| `partfit.core` | Standard library, NumPy, SciPy | `codecs`, `pipeline`, `cli`, `torch`, `cv2`, `warp`, `nvdiffrast`, `bpy`, `unreal`, `bridges` |
-| `partfit.codecs` | `partfit.core`, `pygltflib`, `trimesh`, `Pillow` | `pipeline`, `cli`, `torch`, `cv2`, `warp`, `nvdiffrast`, `bpy`, `unreal`, `bridges` |
+| `partfit.core` | Standard library, NumPy, SciPy | `codecs`, `pipeline`, `cli`, `torch`, `cv2`, `warp`, `bpy`, `unreal`, `bridges` |
+| `partfit.codecs` | `partfit.core`, `pygltflib`, `trimesh`, `Pillow` | `pipeline`, `cli`, `torch`, `cv2`, `warp`, `bpy`, `unreal`, `bridges` |
 | `partfit` (wheel) | Declared Python + optional `[gpu]` deps | `bridges`, `bpy`, `unreal`, `igl`, `pymeshfix`, `ultralytics` |
 
 Because `partfit.__init__` lazily imports the GPU pipeline only when `assemble_scene` or `Renderer` is accessed, importing `partfit` or running `partfit inspect` works on lightweight CPU-only environments without PyTorch or CUDA.
@@ -27,8 +27,11 @@ Because `partfit.__init__` lazily imports the GPU pipeline only when `assemble_s
 
 Every `.glb` in `parts_raw/` is one object and is placed once. Nothing is mirrored, split or added: for two shoulder guards, give two files.
 
+### Drawing (`raster.py`)
+Every stage that fits something draws it and compares the drawing with the views, so the drawing has gradients. Two Warp kernels find which triangle each pixel shows and where outlines run; the rest is PyTorch. An outline is followed over the surface, from triangle to triangle, to where the mesh ends or turns back, so it pulls on the shape just as well when triangles are smaller than pixels. The views are orthographic, so there is no perspective; it runs on the CPU too, slowly.
+
 ### Stage 1 — Camera Calibration (`calibrate.py`)
-Fits an orthographic camera per concept view to the bare base mesh: in each of 28 sizes, from a tenth of a picture's height up, the base starts where it explains the picture best of all places (tried by Fourier transform) and is fitted by gradient descent on silhouettes, colours and edges (`nvdiffrast`). The size is taken with which the bare base looks most like the pictures (DINOv2). The base may be a small share of the subject, and stand elsewhere in each picture.
+Fits an orthographic camera per concept view to the bare base mesh: in each of 28 sizes, from a tenth of a picture's height up, the base starts where it explains the picture best of all places (tried by Fourier transform) and is fitted by gradient descent on silhouettes, colours and edges. The size is taken with which the bare base looks most like the pictures (DINOv2). The base may be a small share of the subject, and stand elsewhere in each picture.
 
 ### Stage 2 — Parts in the Views (`grounding.py`, `segment.py`, `match.py`)
 Finds out which part every pixel of the views shows.
@@ -48,7 +51,7 @@ Moves each concept view's camera, and brings all of them to one size, to where t
 ### Stages 3 and 4 — Pose of Each Part (`solve_pose.py`, `features.py`)
 - **Start:** The part's pixels in all views together give the box it fills in 3D, and with it its size and place for any rotation.
 - **Search:** 576 rotations, spread evenly, are rendered over the base in two sizes each and scored by outline, colour and edges. The 12 best that differ go on. Nothing is assumed about which way round a model is given, or about its symmetry.
-- **Refine:** Rotation, size and place of all candidates are fitted at once by gradient descent through `nvdiffrast`. With `--affine` the part may also be sized along each of its axes. Reaching beyond a picture's frame costs as much as covering its background, unless the subject itself is cut off there.
+- **Refine:** Rotation, size and place of all candidates are fitted at once by gradient descent. With `--affine` the part may also be sized along each of its axes. Reaching beyond a picture's frame costs as much as covering its background, unless the subject itself is cut off there.
 - **Choose:** Outlines tell where a part is and how large, not which way round: a part turned half round covers the same pixels, and one that is round about an axis covers them turned any way about it. So each fitted candidate is rendered in full detail over the base and compared with the concept views by DINOv2 patch features; the best has the highest product of that and of the overlap of its outline with the part's pixels. A view counts by how many pixels of the part it shows, so one that barely shows it, or contradicts the others there, does not decide; one that does not show it at all still tells that it is not on the background.
 - **Turn:** The best is turned all the way round each of its own axes in steps of 30°, filling the same box. Every turn is refined and compared in the same way, and the best of them all once more, turned by 7.5° and by 15° either way.
 

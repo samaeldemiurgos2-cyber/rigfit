@@ -18,7 +18,6 @@ forbidden_modules =
     torch
     cv2
     warp
-    nvdiffrast
     igl
 
 [importlinter:contract:codecs]
@@ -36,7 +35,6 @@ forbidden_modules =
     torch
     cv2
     warp
-    nvdiffrast
     igl
 
 [importlinter:contract:hosts]

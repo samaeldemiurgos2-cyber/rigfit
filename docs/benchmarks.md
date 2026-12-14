@@ -77,7 +77,7 @@ Parts overlap most where clothes lie on one another, as on the Ranger, and more 
 | Packages in `partfit[gpu]` | 10 | 4 (`torch`, `warp-lang`, `timm`, `transformers`) |
 | Lines of Python in `src/` | 12,988 | 4,709 |
 
-`nvdiffrast` is installed separately for both.
+v0.2 also needs `nvdiffrast`, installed separately and for non-commercial use only. v0.3 does not.
 
 ## Notes
 

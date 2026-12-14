@@ -16,7 +16,7 @@ This creates and validates `bridges/partfit-blender/dist/partfit_blender_addon.z
 
 - **Blender 4.2+:** Open **Edit → Preferences → Get Extensions**, click the top-right **⌄** menu → **Install from Disk…**, and pick `partfit_blender_addon.zip`.
 - **Blender 3.6–4.1:** Open **Edit → Preferences → Add-ons → Install…**, pick `partfit_blender_addon.zip`, and enable **Object: PartFit**.
-- Expand the **PartFit** extension/add-on preferences, set **Python Executable** to the Python interpreter (or virtualenv folder) where `partfit[gpu]` + `nvdiffrast` is installed, and click **Verify PartFit Environment**.
+- Expand the **PartFit** extension/add-on preferences, set **Python Executable** to the Python interpreter (or virtualenv folder) where `partfit[gpu]` is installed, and click **Verify PartFit Environment**.
 
 ### 3. Assemble in the 3D Viewport
 

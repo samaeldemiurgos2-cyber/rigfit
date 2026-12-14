@@ -21,9 +21,6 @@ cd partfit
 
 # Install PartFit with GPU pipeline dependencies (PyTorch, DINOv2, SAM 2.1, Warp)
 pip install -e ".[gpu]"
-
-# Install NVIDIA nvdiffrast (separate non-commercial research license)
-pip install --no-build-isolation git+https://github.com/NVlabs/nvdiffrast.git
 ```
 
 ## 3. Prepare a Scene Directory
@@ -203,7 +200,7 @@ print("Crossings:", report["crossings_before"], "->", report["crossings_after"])
 asset, manifest = load_separated_assembly(report["assembly_manifest"])
 ```
 
-To process several scenes with one `nvdiffrast` context:
+To process several scenes with one renderer:
 
 ```python
 from partfit import Renderer, assemble_scene

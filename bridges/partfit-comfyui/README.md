@@ -16,7 +16,6 @@ git clone https://github.com/weilueluo/partfit.git
 
 ```bash
 pip install -e "ComfyUI/custom_nodes/partfit[gpu]"
-pip install --no-build-isolation git+https://github.com/NVlabs/nvdiffrast.git
 ```
 
 Set `GEMINI_API_KEY` (strongly recommended) and `FAL_KEY` (recommended) in your environment (it also runs [without them](../../docs/quickstart.md#with-and-without-gemini), less reliably), then restart ComfyUI — nodes appear under **`PartFit`**.
@@ -40,4 +39,4 @@ Load [`examples/partfit_tripo_workflow.json`](examples/partfit_tripo_workflow.js
 
 ## License
 
-Apache-2.0 — see [`LICENSE`](LICENSE). Note that GPU differentiable rendering uses NVIDIA's `nvdiffrast`, installed separately under its non-commercial research license.
+Apache-2.0 — see [`LICENSE`](LICENSE).

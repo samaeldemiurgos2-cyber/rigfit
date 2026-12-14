@@ -22,10 +22,9 @@ PART_FRAMES = ["local", "world"]
 WARPS = ["model", "image", "none"]
 
 _INSTALL_HINT = (
-    "PartFit GPU dependencies (torch, transformers, warp-lang, nvdiffrast) are not installed. "
+    "PartFit GPU dependencies (torch, timm, transformers, warp-lang) are not installed. "
     "Install them with:\n"
-    "  pip install -e \".[gpu]\"\n"
-    "  pip install --no-build-isolation git+https://github.com/NVlabs/nvdiffrast.git"
+    "  pip install -e \".[gpu]\""
 )
 
 

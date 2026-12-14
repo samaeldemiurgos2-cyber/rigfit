@@ -50,7 +50,7 @@ def _resolve_file_path(item: Any) -> Path | None:
 
 
 def _runtime_status() -> tuple[bool, str]:
-    """Check whether CUDA and nvdiffrast are available for assembly."""
+    """Check whether CUDA and Warp are available for assembly."""
     if importlib.util.find_spec("torch") is None:
         return False, "PyTorch is not installed. Install with `pip install -e '.[gpu]'`."
     import torch
@@ -61,12 +61,8 @@ def _runtime_status() -> tuple[bool, str]:
             "CUDA GPU required for assembly. "
             "Run on a ZeroGPU / CUDA Space (or local NVIDIA GPU).",
         )
-    if importlib.util.find_spec("nvdiffrast") is None:
-        return (
-            False,
-            "`nvdiffrast` is not installed. Run:\n"
-            "`pip install --no-build-isolation git+https://github.com/NVlabs/nvdiffrast.git`",
-        )
+    if importlib.util.find_spec("warp") is None:
+        return False, "Warp is not installed. Install with `pip install -e '.[gpu]'`."
     found = "" if os.environ.get("GEMINI_API_KEY") else "; `GEMINI_API_KEY` is not set, so the parts are found less reliably"
     return True, f"CUDA GPU ready ({torch.cuda.get_device_name(0)}){found}"
 

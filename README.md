@@ -58,7 +58,7 @@ Works on characters, creatures, vehicles, and props, no rules, and no manual pla
   Unplaced Parts   ──▶ [2] Parts in the Views (Gemini boxes + SAM masks)
                              │
                              ▼
-                       [3] Pose Search (576 rotations) + Differentiable Refinement (nvdiffrast)
+                       [3] Pose Search (576 rotations) + Differentiable Refinement
                              │
                              ▼
                        [4] Joint Reshaping to the Views (affine + B-spline lattice)
@@ -67,9 +67,9 @@ Works on characters, creatures, vehicles, and props, no rules, and no manual pla
                        [5] Layer Ordering & Export ──▶ GLB
 ```
 
-1. **Camera Calibration** — Fits orthographic turnaround cameras (`front`, `left`, `back`, `right`) to the base mesh via differentiable silhouette, color and edge alignment (`nvdiffrast`), and stretches the base along its axes when the views show other proportions (`--warp`).
+1. **Camera Calibration** — Fits orthographic turnaround cameras (`front`, `left`, `back`, `right`) to the base mesh via differentiable silhouette, color and edge alignment, and stretches the base along its axes when the views show other proportions (`--warp`).
 2. **Parts in the Views** — One Gemini call boxes each part in every view; SAM 3.1 (hosted) or SAM 2.1 (local) turns the boxes into masks. Pixels claimed twice go to the part they look most like (DINOv2). Without a Gemini key, SAM 2.1 cuts the views into pieces, which are matched to the parts by DINOv2 and color, and once more when the parts are placed.
-3. **Pose Search & Refinement** — Renders each part in 576 evenly spread rotations, refines the best by gradient descent through `nvdiffrast`, and picks the one that both covers the part's pixels and looks like them (DINOv2). The winner is then turned all the way round its own axes and compared again, so that parts face the right way.
+3. **Pose Search & Refinement** — Renders each part in 576 evenly spread rotations, refines the best by gradient descent through a [differentiable rasterizer](src/partfit/pipeline/raster.py), and picks the one that both covers the part's pixels and looks like them (DINOv2). The winner is then turned all the way round its own axes and compared again, so that parts face the right way.
 4. **Joint Reshaping** — Moves, turns, sizes and gently bends all parts together until the rendered scene shows what the views show. `--affine` and `--deform` set, per part, whether proportions may change and how far it may bend; with both at 0 a part keeps its exact shape.
 5. **Layer Ordering & Export** — Puts stacked layers in the order the views show, and exports a modular `.glb` preserving the original skeleton and IBMs. `--contact` also resolves remaining mesh crossings.
 
@@ -85,7 +85,6 @@ See [docs/architecture.md](docs/architecture.md) for layer boundaries and module
 git clone https://github.com/weilueluo/partfit.git
 cd partfit
 pip install -e ".[gpu]"
-pip install --no-build-isolation git+https://github.com/NVlabs/nvdiffrast.git
 export GEMINI_API_KEY="your-key"  # optional, strongly recommended: finds the parts in the views
 export FAL_KEY="your-key"         # optional, recommended: SAM 3.1 masks instead of SAM 2.1 on your GPU
 ```
@@ -163,5 +162,4 @@ https://github.com/user-attachments/assets/72e9bedb-f522-4503-81c0-85163b269047
 ## License
 
 `partfit`, `bridges/partfit-comfyui`, `bridges/partfit-unreal`, and `demos/` are licensed under [Apache-2.0](LICENSE).
-- GPU rasterization uses NVIDIA [`nvdiffrast`](https://github.com/NVlabs/nvdiffrast), installed separately under its non-commercial research license.
 - The optional Blender extension (`bridges/partfit-blender`) is licensed separately under GPL-3.0-or-later and communicates strictly over subprocess and GLB files.

@@ -335,7 +335,7 @@ def test_assemble_missing_dependency_hint(
 
     monkeypatch.setitem(sys.modules, "partfit.pipeline.pipeline", None)
 
-    with pytest.raises(RuntimeError, match="nvdiffrast"):
+    with pytest.raises(RuntimeError, match="warp-lang"):
         node.assemble(
             front_image=front,
             base_mesh_path=str(base_glb),

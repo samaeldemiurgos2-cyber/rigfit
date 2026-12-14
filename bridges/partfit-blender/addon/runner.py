@@ -29,7 +29,7 @@ DEFORM_MAX = 4.0
 _ENV_PROBE_SCRIPT = (
     "import importlib.util, json, platform\n"
     "has_torch = importlib.util.find_spec('torch') is not None\n"
-    "has_dr = importlib.util.find_spec('nvdiffrast') is not None\n"
+    "has_warp = importlib.util.find_spec('warp') is not None\n"
     "cuda_ok = False\n"
     "if has_torch:\n"
     "    import torch\n"
@@ -37,7 +37,7 @@ _ENV_PROBE_SCRIPT = (
     "print(json.dumps({"
     "'python_version': platform.python_version(), "
     "'partfit': importlib.util.find_spec('partfit') is not None, "
-    "'gpu_ready': bool(cuda_ok and has_dr)"
+    "'gpu_ready': bool(cuda_ok and has_warp)"
     "}))"
 )
 
@@ -77,7 +77,7 @@ class EnvCheckResult:
         if self.error:
             return f"Environment error: {self.error}"
         core = "OK" if self.partfit_available else "missing"
-        gpu = "CUDA + nvdiffrast OK" if self.gpu_ready else "GPU deps missing"
+        gpu = "CUDA OK" if self.gpu_ready else "GPU deps missing"
         return f"Python {self.python_version} | partfit: {core} | {gpu}"
 
 
