@@ -12,7 +12,7 @@
 
 </div>
 
-https://github.com/user-attachments/assets/eefd81e3-84b7-4841-ba00-e34dd623e0f0
+https://github.com/user-attachments/assets/30a79c84-8c43-4169-b5e7-4c48ff6e9473
 
 ---
 
@@ -144,7 +144,7 @@ print(report["glb"], report["assembly_manifest"])
 
 Watch `partfit` assemble a character, a vehicle, and an armored creature live side-by-side:
 
-https://github.com/user-attachments/assets/72e9bedb-f522-4503-81c0-85163b269047
+https://github.com/user-attachments/assets/4f1c8d32-d007-48d0-b13f-17d88133ac05
 
 - **Google Colab** — [Run `demos/colab_partfit.ipynb`](https://colab.research.google.com/github/weilueluo/partfit/blob/main/demos/colab_partfit.ipynb) (T4 / L4 / A100 GPU)
 - **Hugging Face Space** — [`demos/hf_space/`](demos/hf_space/README.md) (Gradio app with interactive 3D viewer)
