@@ -38,7 +38,6 @@ __all__ = [
     "export_separated_parts",
     "extract_part_local_mesh_and_pose",
     "load_separated_assembly",
-    "mirror_proper_rotation",
     "reconstruct_part_world_mesh",
     "solver_se3_to_gltf",
 ]
@@ -46,7 +45,7 @@ __all__ = [
 OutputMode = Literal["assembled", "parts", "both"]
 PartFrame = Literal["local", "world"]
 
-ASSEMBLY_SCHEMA_VERSION = "1.0"
+ASSEMBLY_SCHEMA_VERSION = "1.1"
 VALID_OUTPUT_MODES: tuple[str, ...] = ("assembled", "parts", "both")
 VALID_PART_FRAMES: tuple[str, ...] = ("local", "world")
 
@@ -77,19 +76,11 @@ _SAFE_STEM_RE = re.compile(r"[^A-Za-z0-9._-]+")
 
 @dataclass(frozen=True)
 class PartExportInfo:
-    """Optional provenance, semantic, and Stage 4/5 pose metadata for one exported part."""
+    """What the manifest says about one part besides its geometry."""
 
-    source_part: str | None = None
-    mirror_of: str | None = None
     kinematic_class: str = "rigid"
-    attachment_mode: str = "surface_contact"
     deformed: bool = False
     rotation_solver: np.ndarray | None = None
-    stage4_scale: tuple[float, float, float] | None = None
-    flip_raw_x: bool = False
-    split_bilateral: bool = False
-    stage5r_scale: float = 1.0
-    stage5r_shift_solver_m: tuple[float, float, float] = (0.0, 0.0, 0.0)
 
 
 def _clean_float(val: float) -> float:
@@ -137,45 +128,17 @@ def _canonical_quat_xyzw(rot_3x3: np.ndarray) -> np.ndarray:
     return q
 
 
-def mirror_proper_rotation(rot_solver: np.ndarray, side_axis: np.ndarray) -> np.ndarray:
-    """Compute a proper SO(3) rotation (det == +1) for a sagittal-mirrored twin.
-
-    Reflects ``rot_solver`` across the plane normal ``side_axis`` and absorbs the negative
-    determinant into a local reflection along the local axis most aligned with ``R^T side_axis``.
-    This preserves upright/forward alignment for the mirrored local GLB while guaranteeing that
-    the placement transform itself stays in SO(3) (no negative scale).
-    """
-    r = _project_so3(rot_solver)
-    s = np.asarray(side_axis, dtype=np.float64).reshape(3)
-    s_norm = float(np.linalg.norm(s))
-    if s_norm < 1e-12:
-        raise ValueError("side_axis must be a nonzero 3D vector")
-    s = s / s_norm
-    m_ref = np.eye(3, dtype=np.float64) - 2.0 * np.outer(s, s)
-    local_side = r.T @ s
-    lat_axis = int(np.argmax(np.abs(local_side)))
-    f_lat = np.eye(3, dtype=np.float64)
-    f_lat[lat_axis, lat_axis] = -1.0
-    return _project_so3(m_ref @ r @ f_lat)
-
-
 def compute_layer_indices(
     part_names: Sequence[str],
     layer_edges: Sequence[tuple[str, str]],
-    mirror_of: Mapping[str, str] | None = None,
 ) -> tuple[dict[str, int], dict[str, list[str]]]:
     """Compute per-part ``layer_index`` (0 = innermost over base) and sorted ``layer_over`` lists."""
     names = list(part_names)
-    ms = dict(mirror_of or {})
     over: dict[str, set[str]] = {n: set() for n in names}
 
     for outer, inner in layer_edges:
-        o_matches = [n for n in names if n == outer or ms.get(n) == outer]
-        i_matches = [n for n in names if n == inner or ms.get(n) == inner]
-        for o in o_matches:
-            for i in i_matches:
-                if o != i:
-                    over[o].add(i)
+        if outer in over and inner in over and outer != inner:
+            over[outer].add(inner)
 
     memo: dict[str, int] = {}
 
@@ -310,14 +273,12 @@ def export_separated_parts(
     base_asset: Asset | None = None,
     part_info: Mapping[str, PartExportInfo] | None = None,
     layer_edges: Sequence[tuple[str, str]] = (),
-    side_axis: np.ndarray | None = None,
     manifest_filename: str = "assembly.json",
 ) -> dict[str, Any]:
     """Export ``base.glb``, per-part ``parts/<name>.glb`` files, and ``assembly.json``.
 
-    Each part GLB has scale, bilateral handedness (flipped winding/normals), and Stage 5
-    non-rigid deformation baked into its geometry so ``assembly.json`` records clean proper
-    SE(3) placements (``det == +1``, ``scale == [1, 1, 1]``) in glTF 2.0 coordinates.
+    Each part GLB has its size and its changed shape baked into its geometry, so ``assembly.json``
+    records clean proper SE(3) placements (``det == +1``, ``scale == [1, 1, 1]``) in glTF 2.0 coordinates.
 
     - ``part_frame="local"``: each ``parts/<name>.glb`` is centered at ``(0, 0, 0)`` in its
       local rigid frame and ``assembly.json`` gives the exact SE(3) transform to place it.
@@ -355,12 +316,7 @@ def export_separated_parts(
     # 2. Compute expanded layer DAG metadata
     info_map = dict(part_info or {})
     part_names = [m.name for m in part_meshes]
-    mirror_map = {
-        name: info.mirror_of
-        for name, info in info_map.items()
-        if info.mirror_of is not None
-    }
-    layer_indices, layer_over = compute_layer_indices(part_names, layer_edges, mirror_of=mirror_map)
+    layer_indices, layer_over = compute_layer_indices(part_names, layer_edges)
     filenames = _unique_safe_filenames(part_names)
 
     # 3. Export each part GLB and record its exact glTF placement transform + semantic metadata
@@ -371,13 +327,7 @@ def export_separated_parts(
         m_world = replace(m_raw, skin=None) if m_raw.skin is not None else m_raw
         info = info_map.get(m_world.name, PartExportInfo())
 
-        rot_sol: np.ndarray | None = info.rotation_solver
-        if rot_sol is None and info.mirror_of is not None and side_axis is not None:
-            primary_info = info_map.get(info.mirror_of)
-            if primary_info is not None and primary_info.rotation_solver is not None:
-                rot_sol = mirror_proper_rotation(primary_info.rotation_solver, side_axis)
-
-        m_local, r_sol, t_sol = extract_part_local_mesh_and_pose(m_world, rot_sol)
+        m_local, r_sol, t_sol = extract_part_local_mesh_and_pose(m_world, info.rotation_solver)
         world_pose_gltf = solver_se3_to_gltf(r_sol, t_sol)
 
         m_export = m_local if part_frame == "local" else m_world
@@ -386,18 +336,11 @@ def export_separated_parts(
         part_files[m_world.name] = part_path
 
         placement = world_pose_gltf if part_frame == "local" else _identity_gltf_pose()
-        source_part = info.source_part
-        if source_part is None:
-            root_name = info.mirror_of or m_world.name
-            source_part = f"{root_name}.glb"
-
         entry: dict[str, Any] = {
             "name": m_world.name,
             "file": f"parts/{fname}",
-            "source_part": source_part,
-            "mirror_of": info.mirror_of,
+            "source_part": f"{m_world.name}.glb",
             "kinematic_class": info.kinematic_class,
-            "attachment_mode": info.attachment_mode,
             "deformed": bool(info.deformed),
             "layer_index": int(layer_indices.get(m_world.name, 0)),
             "layer_over": list(layer_over.get(m_world.name, [])),
@@ -412,17 +355,6 @@ def export_separated_parts(
             "vertices": int(len(m_export.vertices)),
             "faces": int(len(m_export.faces)),
         }
-
-        if info.stage4_scale is not None:
-            shift_sol = np.asarray(info.stage5r_shift_solver_m, dtype=np.float64).reshape(3)
-            shift_gltf = SOLVER_TO_GLTF[:3, :3] @ shift_sol
-            entry["raw_transform"] = {
-                "stage4_scale": [_clean_float(s) for s in info.stage4_scale],
-                "flip_raw_x": bool(info.flip_raw_x),
-                "split_bilateral": bool(info.split_bilateral),
-                "stage5r_scale": _clean_float(info.stage5r_scale),
-                "stage5r_shift_m": _vec_list(shift_gltf),
-            }
 
         part_entries.append(entry)
 

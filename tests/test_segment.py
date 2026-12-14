@@ -7,7 +7,7 @@ import pytest
 
 from rigfit.pipeline import segment as S
 
-REGION = S.Region("front", "red cape", (0.25, 0.25, 0.75, 0.75), inside=((0.5, 0.5),), outside=((0.1, 0.1),))
+REGION = S.Region("front", "red cape", (0.25, 0.25, 0.75, 0.75))
 PICTURES = {"front": np.zeros((40, 40, 3), np.uint8)}
 
 
@@ -24,9 +24,9 @@ def no_keys(monkeypatch):
             monkeypatch.delenv(v, raising=False)
 
 
-def test_a_mask_fits_by_its_box_and_by_the_points() -> None:
+def test_a_mask_fits_by_its_box() -> None:
     assert S.fits(_mask(10, 30, 10, 30), REGION) == 1.0
-    assert S.fits(_mask(10, 30, 10, 20), REGION) == 0.25  # half the box, and it misses the point
+    assert S.fits(_mask(10, 30, 10, 20), REGION) == 0.5
     assert S.fits(_mask(0, 0, 0, 0), REGION) == 0.0
 
 

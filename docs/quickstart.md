@@ -5,7 +5,7 @@ Assemble unplaced 3D part meshes (from Tripo3D, Hunyuan3D, Meshy, or artist expo
 ## 1. Requirements
 
 - **Python 3.11+**
-- **NVIDIA CUDA GPU** (8+ GB VRAM recommended) for Stages 1–5
+- **NVIDIA CUDA GPU** (8+ GB VRAM recommended) 
 - **`GEMINI_API_KEY`** (optional, strongly recommended): Gemini finds the parts in the views, in one call per scene, for about 3 cents. A key of Vercel's AI Gateway (`AI_GATEWAY_API_KEY`) or of OpenRouter (`OPENROUTER_API_KEY`) does as well; if several are set, Google's own is used, then OpenRouter's. Without any they are found by what they look like, on your GPU: free, and no picture leaves your machine, but 3 of 42 parts were not found at all ([comparison](#gemini-models))
 - **`FAL_KEY`** (optional, recommended) for hosted SAM 3.1 masks, about one cent per part and view. Without it SAM 2.1 runs on your GPU. It is used together with Gemini only
 - A key that is set is used: if its service fails, the run stops and says why
@@ -55,7 +55,7 @@ my_character/
 ```
 
 - **Views:** Provide canonical orthographic turnaround PNGs (`front`, `left`, `back`, `right`). At least `front.png` is required; all 4 views give the highest 3D accuracy.
-- **Parts:** Place one `.glb` per part in `parts_raw/`. Bilateral mirror pairs (e.g., left and right boots or shoulder guards) can be supplied either as a single mesh or as a symmetric pair — Stage 2 automatically detects bilateral pairs from the concept views.
+- **Parts:** Place one `.glb` per object in `parts_raw/`. Each is placed once: for two boots, give two files. Nothing is mirrored or split.
 
 ## 4. Run via CLI
 
@@ -71,16 +71,13 @@ rigfit assemble my_character --out rigfit_out --output-mode parts
 # Export both the merged GLB and separated parts (optionally in baked world space)
 rigfit assemble my_character --out rigfit_out --output-mode both --part-frame local
 
-# Optional: run Stage 6 VLM visual critic after assembly
-rigfit assemble my_character --out rigfit_out --critic
-
 # Optional: let all parts deform further to match the views (default 1; see below)
 rigfit assemble my_character --out rigfit_out --deform 2
 
 # Optional: set single parts (file names in parts_raw/, without .glb): the cape deforms more, the belt never, the sword keeps its exact shape
 rigfit assemble my_character --out rigfit_out --deform cape=3 belt=0 sword=0 --affine sword=0
 
-# Optional: also run the Stage 5 contact stage (fewer mesh crossings, a looser match to the views)
+# Optional: also resolve contacts (fewer mesh crossings, a looser match to the views)
 rigfit assemble my_character --out rigfit_out --contact
 
 # Optional: if the views show the base with other proportions than its model, change the views instead of the model ("none": neither)
@@ -147,10 +144,11 @@ Each scene writes to `<out>/<scene_name>/`:
 |---|---|
 | `<scene_name>_assembled.glb` | Final modular GLB with base mesh (original skeleton preserved) + all fitted parts (`--output-mode assembled\|both`) |
 | `base.glb` | Original base mesh copied verbatim with skeleton & animations intact (`--output-mode parts\|both`) |
-| `parts/<name>.glb` | One fitted GLB per part (including `<name>_mirror.glb` twins) with scale, handedness, and Stage 5 contact deformation baked in |
-| `assembly.json` | glTF 2.0 (`+Y` up, `+Z` forward, right-handed, metres) placement manifest with exact proper `SE(3)` transforms (`position`, `rotation_quat_xyzw`, `scale`, `matrix_4x4`), bounds, layer order, and kinematic metadata |
-| `stage5_final.png` | 4-view turnaround proof render comparing concept vs. assembled 3D result |
-| `report.json` | Stage timings, exact before/after triangle crossings, layer DAG, output paths, and optional critic scores |
+| `parts/<name>.glb` | One fitted GLB per part, with its size and its changed shape baked in |
+| `assembly.json` | glTF 2.0 (`+Y` up, `+Z` forward, right-handed, metres) placement manifest with exact proper `SE(3)` transforms (`position`, `rotation_quat_xyzw`, `scale`, `matrix_4x4`), bounds, and layer order |
+| `stage5_final.png` | The concept views, and under each the assembled result seen the same way |
+| `report.json` | Timings, output paths, every part's settings, and with `--contact` the exact triangle crossings before and after |
+| `config.yaml` | The settings of the run, to change and pass back with `--config` |
 
 #### Separated Part Frame (`--part-frame`)
 
@@ -172,9 +170,9 @@ Every part is moved, turned and sized evenly (a similarity transform, `Sim(3)`) 
 | `--affine sash=0` | no | a little |
 | `--affine sword=0 --deform sword=0` | no | never: it keeps its exact shape |
 
-Name a part by its file name in `parts_raw/` without the extension; a mirrored pair is named once. `--deform 2 belt=0` sets all parts and one exception. With several scenes in one call, each scene uses the names it has. `report.json` records every part's values. `--flex` is the old name of `--deform`.
+Name a part by its file name in `parts_raw/` without the extension. `--deform 2 belt=0` sets all parts and one exception. With several scenes in one call, each scene uses the names it has. `report.json` records every part's values. `--flex` is the old name of `--deform`.
 
-With `--contact`, `--deform` also sets how far Stage 5 may move a part's surface to resolve intersections: at `1` each vertex may move up to 3.8% of the base model's bounding-box diagonal (less on stiff shells). Raise it to `1.5`–`2` if an inner layer still pokes through an outer one; much higher values let shells crease visibly.
+With `--contact`, `--deform` also sets how far a part's surface may move to resolve intersections: at `1` each vertex may move up to 4.8 % of the base model's bounding-box diagonal (1.8 % under a part that never deforms).
 
 ## 5. Run from Python
 
@@ -188,8 +186,9 @@ report = assemble_scene(
     part_frame="local",   # "local" | "world"
     affine=True,          # may proportions change: one value for all parts, or {"sword": False}
     deform=1.0,           # how freely parts deform beyond that, 0-4: one value for all, or {"cape": 3, "sword": 0}
-    contact=False,        # also run the Stage 5 contact stage
-    run_critic=False,
+    contact=False,        # also resolve contacts
+    warp="model",         # what gives way where the views show other proportions: "model" | "image" | "none"
+    gemini_model=None,    # the default model if there is a key for Gemini; a model's name; or "none"
     device="cuda",
 )
 print("GLB:", report["glb"])
@@ -200,16 +199,15 @@ print("Crossings:", report["crossings_before"], "->", report["crossings_after"])
 asset, manifest = load_separated_assembly(report["assembly_manifest"])
 ```
 
-To process a batch of scenes while reusing the DINOv2 model and `nvdiffrast` context across runs:
+To process several scenes with one `nvdiffrast` context:
 
 ```python
-from rigfit import NvDiffRenderer, TorchDinoExtractor, assemble_scene
+from rigfit import NvDiffRenderer, assemble_scene
 
-extractor = TorchDinoExtractor(device="cuda")
 renderer = NvDiffRenderer(device="cuda")
 
 for scene in ["scene_a", "scene_b"]:
-    assemble_scene(scene, f"rigfit_out/{scene}", extractor=extractor, ren=renderer)
+    assemble_scene(scene, f"rigfit_out/{scene}", ren=renderer)
 ```
 
 ## 6. Editor & Workflow Integrations

@@ -94,6 +94,5 @@ def stretch_pictures(views: dict, grounding, stretch: Sequence[float], axes: np.
         wide, high = share[name]
         return [500 + (c - 500) * k for c, k in zip(b, (high, wide, high, wide))]
 
-    parts = {pid: replace(p, instance_masks={v: [shrink(v, m) for m in ms] for v, ms in p.instance_masks.items()}, union_masks={v: shrink(v, m) for v, m in p.union_masks.items()},
-                          boxes_raw={v: [{**i, "box_2d": box(v, i["box_2d"])} for i in found] for v, found in p.boxes_raw.items() if v in views}) for pid, p in grounding.parts.items()}
+    parts = {pid: replace(p, masks={v: shrink(v, m) for v, m in p.masks.items()}, boxes={v: box(v, b) for v, b in p.boxes.items() if b}) for pid, p in grounding.parts.items()}
     return out, replace(grounding, parts=parts, label_maps={v: shrink(v, m) for v, m in grounding.label_maps.items()})

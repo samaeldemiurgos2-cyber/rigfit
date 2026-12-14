@@ -1,8 +1,7 @@
 """Pixel masks of the regions the VLM boxed: SAM 3.1 from a hosted provider where its key is set, else SAM 2.1 on this machine.
 
-A hosted model is asked one question a region: the part's description and its box. The local one, which
-takes no words, is asked with the VLM's points and the box, and with each alone. Either answers with several
-masks; the one taken fits the box and the points best. SAM 2.1 needs ``transformers`` and fetches its weights once.
+A hosted model is asked one question a region: the part's description and its box. The local one takes
+no words and is asked with the box. Either answers with several masks; the one taken fits the box best. SAM 2.1 needs ``transformers`` and fetches its weights once.
 """
 
 from __future__ import annotations
@@ -30,8 +29,6 @@ class Region:
     view: str
     text: str
     box: tuple[float, float, float, float]  # left, top, right, bottom, as shares of the picture
-    inside: tuple[tuple[float, float], ...] = ()  # points (x, y) on the part, as shares of the picture
-    outside: tuple[tuple[float, float], ...] = ()  # and points near it that are not
 
 
 def provider() -> tuple[str, str] | None:
@@ -50,7 +47,7 @@ def segment(pictures: Mapping[str, np.ndarray], regions: Sequence[Region], devic
 
 
 def fits(mask: np.ndarray, region: Region) -> float:
-    """From 0 to 1: how well the box around the mask overlaps the region's, times the share of the points on the right side of it."""
+    """From 0 to 1: how well the box around the mask overlaps the region's."""
     ys, xs = np.nonzero(mask)
     if not len(ys):
         return 0.0
@@ -58,8 +55,7 @@ def fits(mask: np.ndarray, region: Region) -> float:
     a, b = (xs.min() / w, ys.min() / h, (xs.max() + 1) / w, (ys.max() + 1) / h), region.box
     both = max(0.0, min(a[2], b[2]) - max(a[0], b[0])) * max(0.0, min(a[3], b[3]) - max(a[1], b[1]))
     either = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - both
-    right = [bool(mask[min(int(y * h), h - 1), min(int(x * w), w - 1)]) == on for on, points in ((True, region.inside), (False, region.outside)) for x, y in points]
-    return both / either * (float(np.mean(right)) if right else 1.0)
+    return both / either
 
 
 def _ask_fal(pictures: Mapping[str, np.ndarray], regions: Sequence[Region], key: str) -> list[list[tuple[np.ndarray, float]]]:
@@ -151,13 +147,9 @@ def _ask_local(pictures: Mapping[str, np.ndarray], regions: Sequence[Region], de
             seen = processor(images=Image.fromarray(picture), return_tensors="pt").to(device)
             features = model.get_image_embeddings(seen["pixel_values"])
             for i in [i for i, r in enumerate(regions) if r.view == view]:
-                r = regions[i]
-                points = [[x * w, y * h] for x, y in (*r.inside, *r.outside)]
-                box = {"input_boxes": [[[r.box[0] * w, r.box[1] * h, r.box[2] * w, r.box[3] * h]]]}
-                dots = {"input_points": [[points]], "input_labels": [[[1] * len(r.inside) + [0] * len(r.outside)]]}
-                for asked in (box | dots, box, dots) if r.inside else (box,):
-                    prompt = processor(original_sizes=seen["original_sizes"], return_tensors="pt", **asked).to(device)
-                    out = model(image_embeddings=features, multimask_output=True, **{k: prompt[k] for k in asked})
-                    masks = processor.post_process_masks(out.pred_masks.cpu(), seen["original_sizes"].cpu())[0][0].numpy()
-                    answers[i] += zip(masks > 0, out.iou_scores[0, 0].tolist())
+                x0, y0, x1, y1 = regions[i].box
+                prompt = processor(original_sizes=seen["original_sizes"], input_boxes=[[[x0 * w, y0 * h, x1 * w, y1 * h]]], return_tensors="pt").to(device)
+                out = model(image_embeddings=features, input_boxes=prompt["input_boxes"], multimask_output=True)
+                masks = processor.post_process_masks(out.pred_masks.cpu(), seen["original_sizes"].cpu())[0][0].numpy()
+                answers[i] += zip(masks > 0, out.iou_scores[0, 0].tolist())
     return answers

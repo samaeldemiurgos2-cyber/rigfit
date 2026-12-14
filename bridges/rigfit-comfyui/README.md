@@ -1,6 +1,6 @@
 # rigfit-comfyui
 
-ComfyUI custom node pack for **RigFit** — assemble and contact-fit 3D parts from **Tripo3D**, **Hunyuan3D**, and **Meshy** onto any base mesh guided by turnaround concept art directly inside ComfyUI.
+ComfyUI custom node pack for **RigFit** — assemble 3D parts from **Tripo3D**, **Hunyuan3D**, and **Meshy** onto any base mesh guided by turnaround concept art directly inside ComfyUI.
 
 ## Installation
 
@@ -19,14 +19,14 @@ pip install -e "ComfyUI/custom_nodes/rigfit[gpu]"
 pip install --no-build-isolation git+https://github.com/NVlabs/nvdiffrast.git
 ```
 
-Set `GEMINI_API_KEY` in your environment for Stage 2 semantic grounding, then restart ComfyUI — nodes appear under **`RigFit`**.
+Set `GEMINI_API_KEY` (strongly recommended) and `FAL_KEY` (recommended) in your environment, then restart ComfyUI — nodes appear under **`RigFit`**.
 
 ## Nodes
 
 ### `RigFit: Concept-Guided 3D Assembly` (`RigFitAssemble`)
-Places and contact-fits unplaced 3D part meshes onto a base mesh guided by 1–4 orthographic concept turnaround `IMAGE` inputs.
-- **Required inputs:** `front_image` (`IMAGE`), `base_mesh_path` (`STRING`), `parts_dir_or_paths` (`STRING`, folder or newline-separated paths)
-- **Optional inputs:** `left_image`, `back_image`, `right_image` (`IMAGE`), `output_dir` (`STRING`), `output_mode` (`assembled`/`parts`/`both`), `part_frame` (`local`/`world`), `skip_deform` (`BOOLEAN`), `device` (`cuda`/`cpu`), `flex` (`FLOAT`, `0.25`–`4`, default `1.0`: raise it if an inner layer still pokes through an outer one)
+Places unplaced 3D part meshes onto a base mesh and reshapes them, guided by 1–4 orthographic concept turnaround `IMAGE` inputs.
+- **Required inputs:** `front_image` (`IMAGE`), `base_mesh_path` (`STRING`), `parts_dir_or_paths` (`STRING`, folder or newline-separated paths; one object per file, each placed once)
+- **Optional inputs:** `left_image`, `back_image`, `right_image` (`IMAGE`), `output_dir` (`STRING`), `output_mode` (`assembled`/`parts`/`both`), `part_frame` (`local`/`world`), `contact` (`BOOLEAN`, default off: fewer mesh crossings, a looser match to the views), `device` (`cuda`/`cpu`), `deform` (`FLOAT`, `0`–`4`, default `1`: how freely the parts may bend), `affine` (`BOOLEAN`, default on: whether their proportions may change), `warp` (`model`/`image`/`none`: what gives way where the views show the base with other proportions), `gemini_model` (`STRING`, empty for the default, `none` to do without)
 - **Outputs:** `glb_path` (`STRING` — assembled `.glb`, or `assembly.json` when `output_mode="parts"`), `preview_image` (`IMAGE`), `metrics_json` (`STRING`)
 
 ### `RigFit: Scan Generated Parts Folder` (`RigFitScanMeshFolder`)

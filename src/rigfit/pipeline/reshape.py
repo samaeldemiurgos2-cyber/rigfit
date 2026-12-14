@@ -35,7 +35,6 @@ from scipy.interpolate import BSpline
 from rigfit.core.types import Mesh
 from rigfit.pipeline import common as C
 from rigfit.pipeline.calibrate import see_base
-from rigfit.pipeline.solve_pose import twin_name
 from rigfit.pipeline.warp_bvh import WarpMeshBVH, warp_sdf
 
 LATTICE = 5  # control points along each axis of a part's box
@@ -61,7 +60,6 @@ class Part:
     coarse: tuple[np.ndarray, np.ndarray]  # (n, 3) vertices and (f, 3) faces of a coarse copy, as placed
     affine: bool = True  # whether its proportions may change as a whole
     deform: float = 1.0  # how freely it deforms beyond that: it costs that many times less. 0: never
-    twin: tuple[np.ndarray, float] | None = None  # plane (unit normal, offset) the part has a mirrored copy across
 
 
 class Lattice:
@@ -322,11 +320,6 @@ def aim(base: tuple[torch.Tensor, torch.Tensor], cameras: Sequence, labels: np.n
                      "stretch": torch.where(known, grown - even, 0.0).exp().tolist()}
 
 
-def mirrored(v, plane):
-    normal, offset = plane
-    return v - 2.0 * ((v * normal).sum(-1, keepdim=True) - offset) * normal
-
-
 def turned(w: torch.Tensor) -> torch.Tensor:
     """The rotation about the axis w by its length, as a matrix."""
     zero = w.new_zeros(())
@@ -367,7 +360,7 @@ def reshape(
 
     # The few numbers that are found live on the CPU, where arithmetic on them costs next to nothing; every step hands each part's
     # matrix, shift and control points to the device once.
-    lattices, weights, fits, rest, faces, planes, centres, wholes, bends = [], [], [], [], [], [], [], [], []
+    lattices, weights, fits, rest, faces, centres, wholes, bends = [], [], [], [], [], [], [], []
     for p in parts:
         lo, hi = p.verts.min(0), p.verts.max(0)
         pad = 0.02 * float(np.linalg.norm(hi - lo))
@@ -378,7 +371,6 @@ def reshape(
         fits.append(Lattice.linear_fit(p.coarse[0], at))
         rest.append(tensor(p.coarse[0]))
         faces.append(tensor(p.coarse[1], torch.int32))
-        planes.append(None if p.twin is None else (tensor(p.twin[0]), float(p.twin[1])))
         centres.append(tensor(0.5 * (lo + hi)))
         wholes.append(torch.zeros(7, requires_grad=True))  # turn (3), move (3, in sizes of the part), grow (1, log)
         bends.append(torch.zeros(LATTICE, LATTICE, LATTICE, 3, requires_grad=True) if p.affine or p.deform else None)
@@ -402,15 +394,13 @@ def reshape(
             x = x + Lattice.move(w, bend)
         return centres[i] + (x - centres[i]) @ matrix + shift
 
-    # Everything that is rendered, in one list: the base, then every part and its mirrored copy.
+    # Everything that is rendered, in one list: the base, then every part.
     base_v, base_f = base[0].to(device).float(), base[1].to(device).int()
-    counts, kind_of, mesh_faces, mesh_of = [len(base_v)], [-1], [base_f], []
+    counts, kind_of, mesh_faces = [len(base_v)], [-1], [base_f]
     for i, p in enumerate(parts):
-        mesh_of.append(len(counts))
-        for flip in [False] + ([True] if p.twin is not None else []):
-            counts.append(len(rest[i]))
-            kind_of.append(column[p.label])
-            mesh_faces.append(faces[i][:, [0, 2, 1]] if flip else faces[i])
+        counts.append(len(rest[i]))
+        kind_of.append(column[p.label])
+        mesh_faces.append(faces[i])
     starts = np.concatenate([[0], np.cumsum(counts)])
     all_faces = torch.cat([f + int(s) for f, s in zip(mesh_faces, starts)]).contiguous()
     edges = dr.antialias_construct_topology_hash(all_faces)
@@ -437,8 +427,6 @@ def reshape(
         meshes, shapes = [base_v], [shape(i) for i in range(len(parts))]
         for i in range(len(parts)):
             meshes.append(moved(i, rest[i], weights[i], *shapes[i]))
-            if planes[i] is not None:
-                meshes.append(mirrored(meshes[-1], planes[i]))
         clip, depth = cams(torch.cat(meshes))
         rast, _ = dr.rasterize(ctx, clip, all_faces, resolution=[resolution, resolution])
         hit = rast[..., 3] > 0
@@ -501,26 +489,20 @@ def aim_views(base_gpu: C.GpuMesh, views: dict, grounding, ren: C.NvDiffRenderer
     return {**views, **{vn: replace(views[vn], cam=cam, **seen) for vn, cam, seen in zip(names, cams, see_base(base_gpu, cams, ren))}}, report
 
 
-def reshape_parts(base: Mesh, base_gpu: C.GpuMesh, posed: dict[str, Mesh], poses: dict, views: dict, grounding, side: np.ndarray, ctx, affine: Mapping[str, bool],
+def reshape_parts(base: Mesh, base_gpu: C.GpuMesh, posed: dict[str, Mesh], views: dict, grounding, ctx, affine: Mapping[str, bool],
                   deform: Mapping[str, float], device: str = "cuda") -> tuple[dict[str, Mesh], dict]:
-    """Stage 4b: the posed parts, moved and reshaped, as far as each one's affine and deform allow, to the pictures' label maps; mirrored copies stay mirror images."""
+    """Stage 4b: the posed parts, moved and reshaped, as far as each one's affine and deform allow, to the pictures' label maps."""
     bv = base.vertices.astype(np.float32)
-    middle, hull = float(0.5 * ((bv @ side).min() + (bv @ side).max())), WarpMeshBVH(bv, base.faces.astype(np.int32), device=device)
-    parts = [Part(i, posed[pid].vertices, C.simplify_mesh_proxy(posed[pid], target_faces=8000), affine[pid], deform[pid],
-                  (side, middle) if poses[pid].mirror_pair else None) for i, pid in enumerate(grounding.part_order, 1)]
+    hull = WarpMeshBVH(bv, base.faces.astype(np.int32), device=device)
+    parts = [Part(i, posed[pid].vertices, C.simplify_mesh_proxy(posed[pid], target_faces=8000), affine[pid], deform[pid]) for i, pid in enumerate(grounding.part_order, 1)]
     moved, report = reshape((base_gpu.verts_proxy, base_gpu.faces_proxy), parts, *_pictures(views, grounding), lambda x: warp_sdf(x, hull),
                             float(np.linalg.norm(bv.max(0) - bv.min(0))), ctx=ctx, device=device)
-    out = {}
-    for pid, v in zip(grounding.part_order, moved):
-        out[pid] = replace(posed[pid], vertices=np.ascontiguousarray(v, dtype=np.float64))
-        if poses[pid].mirror_pair:
-            out[twin_name(pid)] = replace(C.mirror_mesh_plane(out[pid], side, middle), name=twin_name(pid))
-    return out, report
+    return {pid: replace(posed[pid], vertices=np.ascontiguousarray(v, dtype=np.float64)) for pid, v in zip(grounding.part_order, moved)}, report
 
 
 def stack_parts(base: Mesh, posed: dict[str, Mesh], views: dict, grounding, ctx, rigid: Collection[str] = (), device: str = "cuda") -> tuple[dict[str, Mesh], dict]:
     """Stage 5b: the layers of the parts not named in rigid, in the order the pictures show; and that order, from the innermost part out."""
-    kind = {name: (i, pid in rigid) for i, pid in enumerate(grounding.part_order, 1) for name in (pid, twin_name(pid))}
+    kind = {pid: (i, pid in rigid) for i, pid in enumerate(grounding.part_order, 1)}
     keys = sorted(posed)
     bv = base.vertices
     stacked, report = stack([(posed[k].vertices, posed[k].faces, *kind[k]) for k in keys], (bv, base.faces), *_pictures(views, grounding),

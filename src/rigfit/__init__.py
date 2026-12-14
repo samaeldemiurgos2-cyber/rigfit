@@ -16,7 +16,7 @@ from .core.types import (
     Track,
 )
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 if TYPE_CHECKING:
     from .pipeline.common import NvDiffRenderer as NvDiffRenderer

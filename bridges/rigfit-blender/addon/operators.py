@@ -199,11 +199,8 @@ def _import_separated_assembly_into_output_collection(context, manifest_path: Pa
             root.matrix_world = mat_blender @ root.matrix_world
             root["rigfit_part_name"] = str(part.get("name", root.name))
             root["rigfit_kinematic_class"] = str(part.get("kinematic_class", "rigid"))
-            root["rigfit_attachment_mode"] = str(part.get("attachment_mode", "surface_contact"))
             root["rigfit_deformed"] = bool(part.get("deformed", False))
             root["rigfit_layer_index"] = int(part.get("layer_index", 0))
-            if part.get("mirror_of"):
-                root["rigfit_mirror_of"] = str(part["mirror_of"])
         if len(roots) == 1 and part.get("name"):
             roots[0].name = str(part["name"])
         all_imported.extend(imported)
@@ -317,10 +314,11 @@ class RIGFIT_OT_assemble(bpy.types.Operator):
 
                 opts = runner.AssembleOptions(
                     device=props.device,
-                    critic=props.run_critic,
+                    contact=props.contact,
                     output_mode=props.output_mode,
                     part_frame=props.part_frame,
-                    flex=props.flex,
+                    deform=props.deform,
+                    config=_resolve_blender_path(props.config_file),
                 )
                 scene_name = runner.sanitize_name(base_objects[0].name, fallback="scene")
                 summary = runner.run_assemble(

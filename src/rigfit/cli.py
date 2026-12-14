@@ -87,9 +87,7 @@ def _cmd_inspect(args: argparse.Namespace) -> int:
                     "file": p.get("file"),
                     "exists": (root / p["file"]).is_file(),
                     "kinematic_class": p.get("kinematic_class"),
-                    "attachment_mode": p.get("attachment_mode"),
                     "deformed": p.get("deformed"),
-                    "mirror_of": p.get("mirror_of"),
                     "layer_index": p.get("layer_index"),
                     "position": p.get("position"),
                     "rotation_quat_xyzw": p.get("rotation_quat_xyzw"),
@@ -152,7 +150,7 @@ def build_parser() -> argparse.ArgumentParser:
         "scene_dirs",
         nargs="+",
         type=Path,
-        help="One or more scene directories containing meta.json, base.glb, views/, and parts_raw/.",
+        help="One or more scene directories containing meta.json, base.glb, views/, and parts_raw/ (one object per .glb, each placed once).",
     )
     p_asm.add_argument(
         "--out",
@@ -237,11 +235,6 @@ def build_parser() -> argparse.ArgumentParser:
             "Also run the crossing-gated contact stage (Stage 5) after the parts are reshaped: "
             "fewer mesh crossings, a looser match to the concept views (off by default)."
         ),
-    )
-    p_asm.add_argument(
-        "--critic",
-        action="store_true",
-        help="Run optional Stage 6 VLM visual critique after assembly (off by default).",
     )
     p_asm.add_argument(
         "--device",

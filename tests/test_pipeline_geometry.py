@@ -114,16 +114,6 @@ def test_transform_mesh_aniso_tangent_and_scene_normalization() -> None:
     assert np.allclose(norm.denormalize_mesh(bn).vertices, big.vertices, atol=1e-6)
 
 
-def test_detect_points_are_yx() -> None:
-    _require_torch()
-    from rigfit.pipeline.grounding import _detect_points_are_yx
-
-    raw_yx = {"parts": {"PART_1": {"views": {"front": [{"box_2d": [100, 700, 300, 900], "pos_points": [[150, 780], [220, 840]]}]}}}}
-    raw_xy = {"parts": {"PART_1": {"views": {"front": [{"box_2d": [100, 700, 300, 900], "pos_points": [[780, 150], [840, 220]]}]}}}}
-    assert _detect_points_are_yx(raw_yx) is True
-    assert _detect_points_are_yx(raw_xy) is False
-
-
 def test_rotation_bank_48_and_stage5_topo_order_and_uv_welding() -> None:
     _require_torch()
     from rigfit.pipeline.deform import _topological_order, _weld_and_adj
@@ -210,7 +200,7 @@ def test_analytical_ortho_visual_hull_bbox_recovers_3d_box() -> None:
         m[int(round(uv[:, 1].min())):int(round(uv[:, 1].max())) + 1, int(round(uv[:, 0].min())):int(round(uv[:, 0].max())) + 1] = True
         views[vn] = CalibratedConceptView(vn, np.zeros((256, 256, 3), np.uint8), None, m, None, None, None, cam, None, None, None)
         masks[vn] = m
-    hc, he, constr = _visual_hull_bbox(views, masks, b_min, b_max, B, mid_side=0.0, mirror=False)
+    hc, he, constr = _visual_hull_bbox(views, masks, b_min, b_max, B, mid_side=0.0)
     assert bool(constr.all())
     assert np.allclose(hc, 0.5 * (lo_gt + hi_gt), atol=0.03)
     assert np.allclose(he, (hi_gt - lo_gt) @ np.abs(B), atol=0.04)

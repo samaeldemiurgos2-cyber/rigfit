@@ -22,7 +22,7 @@ except ImportError:  # pragma: no cover
 
 from rigfit.codecs.gltf import GltfCodec
 from rigfit.core.topology import join_meshes
-from rigfit.core.types import Asset, Mesh, SkinWeights
+from rigfit.core.types import Asset, Mesh
 
 _C = np.array([[1, 0, 0], [0, 0, -1], [0, 1, 0]], dtype=np.float64)
 _AX = {"+X": [1, 0, 0], "-X": [-1, 0, 0], "+Y": [0, 1, 0], "-Y": [0, -1, 0], "+Z": [0, 0, 1], "-Z": [0, 0, -1]}
@@ -111,19 +111,6 @@ def build_gpu_mesh(mesh: Mesh, name: str, center: bool = True, proxy_faces: int 
     ext_d, tr = float(np.linalg.norm(v_c.max(0) - v_c.min(0))) + 1e-6, cKDTree(sub)
     sym = {ax: float(np.median(tr.query(np.column_stack([-sub[:, ax] if j == ax else sub[:, j] for j in range(3)]), k=1)[0]) / ext_d) for ax in (0, 1, 2)}
     return GpuMesh(name, mesh, mid, float(np.max(v_raw.max(0) - v_raw.min(0))), *(torch.tensor(a, device=device) for a in (v_c, f_raw, n_full, vc_full, vp, fp, n_p, vc_p)), sym)
-def split_disjoint_bilateral_pair(mesh: Mesh, gm: GpuMesh) -> Mesh | None:
-    ax, v, f = min(gm.sym_axes, key=gm.sym_axes.get), np.asarray(mesh.vertices, dtype=np.float64), np.asarray(mesh.faces, dtype=np.int32)
-    u = v[:, ax] - 0.5 * (v[:, ax].min() + v[:, ax].max())
-    if gm.sym_axes[ax] > 0.04 or (span := float(u.max() - u.min())) < 1e-6 or not ((np.abs(u) < 0.02 * span).mean() < 0.005 and (u < -0.05 * span).mean() > 0.2 and (u > 0.05 * span).mean() > 0.2):
-        return None
-    fc = u[f].mean(1)
-    keep = (fc > 0) if int((fc > 0).sum()) >= int((fc < 0).sum()) else (fc < 0)
-    if len(f_sub := f[keep]) < 16:
-        return None
-    uv, inv = np.unique(f_sub.ravel(), return_inverse=True)
-    sk = SkinWeights(np.ascontiguousarray(mesh.skin.joints[uv]), np.ascontiguousarray(mesh.skin.weights[uv])) if mesh.skin else None
-    return Mesh(np.ascontiguousarray(v[uv], dtype=np.float64), inv.reshape(-1, 3).astype(np.int32), mesh.name, sk, {k: np.ascontiguousarray(a[uv]) for k, a in mesh.attributes.items()},
-                mesh.materials, np.ascontiguousarray(mesh.material_ids[keep], dtype=np.int32) if mesh.material_ids is not None else None)
 def generate_24_cube_rotations() -> list[np.ndarray]:
     I3 = np.eye(3, dtype=np.float32)
     return [M for p in itertools.permutations((0, 1, 2)) for s in itertools.product((-1.0, 1.0), repeat=3) if np.linalg.det(M := I3[list(p)] * np.array(s, np.float32)[:, None]) > 0.5]
@@ -219,12 +206,3 @@ def transform_mesh_aniso(mesh: Mesh, rot: np.ndarray, scale: np.ndarray, center_
         td = td - np.sum(td * n_new, axis=1, keepdims=True) * n_new if (n_new is not None and len(n_new) == len(td)) else td
         attrs["TANGENT"] = np.column_stack((unit(td), t[:, 3] * (-1.0 if det_j < 0 else 1.0)))
     return replace(mesh, vertices=v_new, faces=faces, attributes=attrs)
-def mirror_mesh_plane(mesh: Mesh, side_axis: np.ndarray, mid_side: float) -> Mesh:
-    v, attrs = mesh.vertices - 2.0 * ((mesh.vertices @ side_axis) - mid_side)[:, None] * side_axis[None], dict(mesh.attributes)
-    if "NORMAL" in attrs:
-        attrs["NORMAL"] = unit(attrs["NORMAL"] - 2.0 * (attrs["NORMAL"] @ side_axis)[:, None] * side_axis[None])
-    if "TANGENT" in attrs:
-        t = attrs["TANGENT"].copy()
-        t[:, :3], t[:, 3] = unit(t[:, :3] - 2.0 * (t[:, :3] @ side_axis)[:, None] * side_axis[None]), -t[:, 3]
-        attrs["TANGENT"] = t
-    return replace(mesh, vertices=v, faces=mesh.faces[:, [0, 2, 1]].copy(), attributes=attrs)

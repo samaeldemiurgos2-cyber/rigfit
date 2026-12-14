@@ -26,7 +26,7 @@ else:
     RigFitAssemble = _nodes.RigFitAssemble
     RigFitScanMeshFolder = _nodes.RigFitScanMeshFolder
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 __all__ = [
     "NODE_CLASS_MAPPINGS",

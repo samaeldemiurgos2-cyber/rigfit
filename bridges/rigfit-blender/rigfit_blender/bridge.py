@@ -49,11 +49,8 @@ def import_assembly(manifest_path):
             root.matrix_world = mat_b @ root.matrix_world
             root["rigfit_part_name"] = str(part.get("name", root.name))
             root["rigfit_kinematic_class"] = str(part.get("kinematic_class", "rigid"))
-            root["rigfit_attachment_mode"] = str(part.get("attachment_mode", "surface_contact"))
             root["rigfit_deformed"] = bool(part.get("deformed", False))
             root["rigfit_layer_index"] = int(part.get("layer_index", 0))
-            if part.get("mirror_of"):
-                root["rigfit_mirror_of"] = str(part["mirror_of"])
         if len(roots) == 1 and part.get("name"):
             roots[0].name = str(part["name"])
     return {"FINISHED"}

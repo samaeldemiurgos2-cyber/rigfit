@@ -68,9 +68,7 @@ def import_separated_assembly(manifest_path, destination="/Game/Rigfit", *, repl
                 "scale": entry.get("scale"),
                 "matrix_4x4": entry.get("matrix_4x4"),
                 "kinematic_class": entry.get("kinematic_class"),
-                "attachment_mode": entry.get("attachment_mode"),
                 "deformed": entry.get("deformed"),
-                "mirror_of": entry.get("mirror_of"),
                 "layer_index": entry.get("layer_index"),
             }
         )

@@ -45,18 +45,6 @@ def settle(views: Mapping, pictures: Mapping[str, np.ndarray], claims: Mapping[s
     return out
 
 
-def is_pair(shown: Sequence[tuple[np.ndarray, float]]) -> bool:
-    """Whether a part is there twice, left and right: masks (H, W) of it from the front and the back, each with the column of the subject's middle.
-    It is if it can be seen on both sides, on neither much less than on the other, and never on the middle."""
-    both = False
-    for mask, middle in shown:
-        left, on, right = (int(mask[:, a:b].sum()) for a, b in ((0, int(middle) - 1), (int(middle) - 1, int(middle) + 2), (int(middle) + 2, None)))
-        if on:
-            return False
-        both |= min(left, right) > 0.5 * max(left, right)
-    return both
-
-
 def _lab(rgb: torch.Tensor) -> torch.Tensor:
     """CIELAB colours of sRGB ones (..., 3) from 0 to 1."""
     to_xyz = rgb.new_tensor([[0.4124564, 0.3575761, 0.1804375], [0.2126729, 0.7151522, 0.0721750], [0.0193339, 0.1191920, 0.9503041]])

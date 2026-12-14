@@ -1,7 +1,7 @@
 schema_version = "1.0.0"
 
 id = "rigfit_blender"
-version = "0.2.0"
+version = "0.3.0"
 name = "RigFit"
 tagline = "Concept-guided multi-part 3D assembly and contact fitting"
 maintainer = "RigFit Contributors"

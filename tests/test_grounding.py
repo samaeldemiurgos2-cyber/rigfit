@@ -12,10 +12,8 @@ pytest.importorskip("nvdiffrast")
 
 from types import SimpleNamespace  # noqa: E402
 
+from rigfit.pipeline import common as C  # noqa: E402
 from rigfit.pipeline import grounding as G  # noqa: E402
-from rigfit.pipeline.match import is_pair  # noqa: E402
-
-BOX = {"box_2d": [250, 250, 750, 750], "pos_points": [[500, 500]], "neg_points": []}
 
 
 @pytest.fixture
@@ -29,21 +27,20 @@ def ask(monkeypatch, tmp_path):
 
     def gemini(views, concepts, parts, ren, model):
         asked.append(model)
-        return {"parts": {"PART_1": {"sam_prompt": "red hat", "instance_count": 1, "layer_over": [], "views": {"front": BOX, "back": None}}}}  # one instance, not in a list
+        return {"parts": {"PART_1": {"description": "red hat", "boxes": {"front": [250, 250, 750, 750]}}}}
 
     def nobody(*_):
         asked.append("none")
         return {"front": mask.astype(np.int32)}
 
-    monkeypatch.setattr(G, "_call_gemini", lambda *a: G._as_lists(gemini(*a)))
+    monkeypatch.setattr(G, "_call_gemini", gemini)
     monkeypatch.setattr(G, "label_pictures", nobody)
     monkeypatch.setattr(G.S, "segment", lambda pictures, regions, device: ([mask] * len(regions), "SAM"))
-    camera = SimpleNamespace(world_to_px=lambda p: np.array([[20.0, 20.0]]))
-    views = {"front": SimpleNamespace(rgb=np.zeros((40, 40, 3), np.uint8), fg=np.ones((40, 40), bool), cam=camera)}
+    views = {"front": SimpleNamespace(rgb=np.zeros((40, 40, 3), np.uint8), fg=np.ones((40, 40), bool), cam=None)}
 
     def run(model=None):
         asked.clear()
-        found = G.ground_parts_in_concepts(views, {"front": np.zeros((40, 40, 3), np.uint8)}, {"hat": None}, {"hat": None}, SimpleNamespace(verts_full=torch.zeros(2, 3)), None, tmp_path, model)
+        found = G.ground_parts_in_concepts(views, {"front": np.zeros((40, 40, 3), np.uint8)}, {"hat": None}, {"hat": None}, None, None, tmp_path, model)
         assert np.array_equal(found.label_maps["front"] == 1, mask)
         return list(asked)
 
@@ -85,10 +82,12 @@ def test_gemini_can_be_asked_with_any_of_the_keys(monkeypatch, key, reply) -> No
     assert "gemini-x" in url + str(body)
 
 
-def test_a_part_seen_left_and_right_but_never_in_the_middle_is_a_pair() -> None:
-    boots, hat, pouch = (np.zeros((40, 40), bool) for _ in range(3))
-    boots[30:, 8:14] = boots[30:, 26:32] = True
-    hat[:10, 10:30] = True
-    pouch[20:25, 8:12] = True
-    assert is_pair([(boots, 20.0), (boots, 20.0)])
-    assert not is_pair([(hat, 20.0)]) and not is_pair([(pouch, 20.0)]) and not is_pair([(boots, 20.0), (hat, 20.0)])
+def test_two_parts_named_the_wrong_way_in_the_back_are_exchanged() -> None:
+    cams = {v: C.OrthoCamera(v, *axes, np.zeros(3), 100.0, 400) for v, axes in C.build_cardinal_axes(np.array([0.0, 0, 1]), np.array([0.0, -1, 0])).items()}
+    left, right, hat = [800, 520, 950, 630], [800, 370, 950, 480], [50, 260, 400, 740]
+    wrong = {"boot_l": {"front": left, "back": left}, "boot_r": {"front": right, "back": right}, "hat": {"front": hat, "back": hat}}
+    G._one_place(wrong, cams)
+    assert wrong == {"boot_l": {"front": left, "back": right}, "boot_r": {"front": right, "back": left}, "hat": {"front": hat, "back": hat}}
+    kept = {p: dict(b) for p, b in wrong.items()}
+    G._one_place(kept, cams)
+    assert kept == wrong

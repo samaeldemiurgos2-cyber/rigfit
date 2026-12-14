@@ -30,7 +30,7 @@ def test_cli_inspect_reads_assembly_manifest(box, tmp_path, capsys) -> None:
     rc = main(["inspect", str(res["manifest_path"])])
     assert rc == 0
     payload = json.loads(capsys.readouterr().out)
-    assert payload["schema_version"] == "1.0"
+    assert payload["schema_version"] == "1.1"
     assert payload["scene"] == "demo"
     assert payload["part_frame"] == "local"
     assert payload["base"]["exists"] is True
@@ -44,12 +44,11 @@ def test_cli_inspect_reads_assembly_manifest(box, tmp_path, capsys) -> None:
 def test_cli_assemble_argument_parsing(tmp_path) -> None:
     parser = build_parser()
     args = parser.parse_args(
-        ["assemble", str(tmp_path / "scene_a"), "--out", str(tmp_path / "out"), "--critic"]
+        ["assemble", str(tmp_path / "scene_a"), "--out", str(tmp_path / "out")]
     )
     assert args.command == "assemble"
     assert args.scene_dirs == [tmp_path / "scene_a"]
     assert args.out == tmp_path / "out"
-    assert args.critic is True
     assert args.device == "cuda"
     assert args.affine == args.deform == []
     assert args.output_mode is args.part_frame is args.warp is args.contact is args.config is None  # the config file's, or else the default

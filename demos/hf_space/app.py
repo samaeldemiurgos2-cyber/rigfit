@@ -50,7 +50,7 @@ def _resolve_file_path(item: Any) -> Path | None:
 
 
 def _runtime_status() -> tuple[bool, str]:
-    """Check whether CUDA, nvdiffrast, and GEMINI_API_KEY are available for assembly."""
+    """Check whether CUDA and nvdiffrast are available for assembly."""
     if importlib.util.find_spec("torch") is None:
         return False, "PyTorch is not installed. Install with `pip install -e '.[gpu]'`."
     import torch
@@ -58,7 +58,7 @@ def _runtime_status() -> tuple[bool, str]:
     if not torch.cuda.is_available():
         return (
             False,
-            "CUDA GPU required for full 5-stage assembly. "
+            "CUDA GPU required for assembly. "
             "Run on a ZeroGPU / CUDA Space (or local NVIDIA GPU).",
         )
     if importlib.util.find_spec("nvdiffrast") is None:
@@ -67,12 +67,8 @@ def _runtime_status() -> tuple[bool, str]:
             "`nvdiffrast` is not installed. Run:\n"
             "`pip install --no-build-isolation git+https://github.com/NVlabs/nvdiffrast.git`",
         )
-    if not os.environ.get("GEMINI_API_KEY"):
-        return (
-            False,
-            "`GEMINI_API_KEY` environment variable is not set (required for Stage 2 semantic grounding).",
-        )
-    return True, f"CUDA GPU ready ({torch.cuda.get_device_name(0)})"
+    found = "" if os.environ.get("GEMINI_API_KEY") else "; `GEMINI_API_KEY` is not set, so the parts are found less reliably"
+    return True, f"CUDA GPU ready ({torch.cuda.get_device_name(0)}){found}"
 
 
 def inspect_glb(path: str | Path) -> dict[str, Any]:
@@ -91,7 +87,7 @@ def inspect_glb(path: str | Path) -> dict[str, Any]:
         "file": str(Path(path).name),
         "mesh_count": len(meshes),
         "meshes": meshes,
-        "joint_count": len(asset.skeleton.joint_names) if asset.skeleton is not None else 0,
+        "joint_count": len(asset.skeleton.names) if asset.skeleton is not None else 0,
         "animation_count": len(asset.animations),
     }
 
@@ -252,10 +248,10 @@ def run_assembly(
     *,
     up_axis: str = "+Y",
     forward_axis: str = "+Z",
-    run_critic: bool = False,
+    contact: bool = False,
     work_dir: Path | None = None,
 ) -> tuple[str | None, str | None, str, dict[str, Any]]:
-    """Run RigFit's 5-stage neural assembly pipeline on uploaded assets."""
+    """Run RigFit on uploaded assets."""
     ok, status_msg = _runtime_status()
     if not ok:
         return None, None, f"### GPU Runtime Unavailable\n\n{status_msg}", {
@@ -299,7 +295,7 @@ def run_assembly(
     report = assemble_scene(
         scene_dir=scene_dir,
         out_dir=out_dir,
-        run_critic=bool(run_critic),
+        contact=bool(contact),
         device="cuda",
     )
 
@@ -307,8 +303,7 @@ def run_assembly(
     proof_candidate = out_dir / "stage5_final.png"
     proof_path = str(proof_candidate) if proof_candidate.is_file() else None
 
-    before = report.get("crossings_before", "?")
-    after = report.get("crossings_after", "?")
+    crossings = f"| Triangle crossings (before → after) | `{report['crossings_before']}` → `{report['crossings_after']}` |\n" if contact else ""
     total_s = report.get("total_s")
     timing = f"{total_s:.1f} s" if isinstance(total_s, (int, float)) else "n/a"
 
@@ -317,7 +312,7 @@ def run_assembly(
         f"| Metric | Value |\n"
         f"|---|---|\n"
         f"| Parts assembled | {len(resolved_parts)} |\n"
-        f"| Triangle crossings (before → after) | `{before}` → `{after}` |\n"
+        f"{crossings}"
         f"| Runtime | `{timing}` |\n"
     )
     return glb_path, proof_path, md, {"status": "assembled", "available": True, **report}
@@ -356,7 +351,7 @@ def build_demo():
                 with gr.Row():
                     up_in = gr.Dropdown(list(VALID_AXES), value="+Y", label="Up Axis")
                     fwd_in = gr.Dropdown(list(VALID_AXES), value="+Z", label="Forward Axis")
-                    critic_in = gr.Checkbox(value=False, label="Run VLM Critic")
+                    contact_in = gr.Checkbox(value=False, label="Resolve Contacts")
                 run_btn = gr.Button("Assemble 3D Parts", variant="primary")
                 status_box = gr.Markdown("")
 
@@ -384,7 +379,7 @@ def build_demo():
         )
         run_btn.click(
             run_assembly,
-            inputs=[base_in, parts_in, front_in, left_in, back_in, right_in, up_in, fwd_in, critic_in],
+            inputs=[base_in, parts_in, front_in, left_in, back_in, right_in, up_in, fwd_in, contact_in],
             outputs=[model_out, proof_out, summary_out, report_out],
         )
 

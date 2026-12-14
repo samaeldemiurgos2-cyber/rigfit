@@ -6,7 +6,8 @@
 src/rigfit/
 ├── core/        # Pure NumPy/SciPy mesh types, exact predicates, transforms, topology
 ├── codecs/      # Pure-Python glTF 2.0 / GLB (skinned + PBR) and OBJ/STL codecs
-├── pipeline/    # 5-stage concept-guided neural assembly & contact fitting engine
+├── pipeline/    # the assembly: cameras, parts in the views, poses, shapes, layers, export
+├── config.py    # settings of a run, in a YAML or JSON file
 └── cli.py       # Unified CLI: `rigfit assemble` and `rigfit inspect`
 ```
 
@@ -20,52 +21,54 @@ Three `import-linter` contracts in `.importlinter` enforce clean separation:
 | `rigfit.codecs` | `rigfit.core`, `pygltflib`, `trimesh`, `Pillow` | `pipeline`, `cli`, `torch`, `cv2`, `warp`, `nvdiffrast`, `bpy`, `unreal`, `bridges` |
 | `rigfit` (wheel) | Declared Python + optional `[gpu]` deps | `bridges`, `bpy`, `unreal`, `igl`, `pymeshfix`, `ultralytics` |
 
-Because `rigfit.__init__` lazily imports the GPU pipeline only when `assemble_scene`, `TorchDinoExtractor`, or `NvDiffRenderer` is accessed, importing `rigfit` or running `rigfit inspect` works on lightweight CPU-only environments without PyTorch or CUDA.
+Because `rigfit.__init__` lazily imports the GPU pipeline only when `assemble_scene` or `NvDiffRenderer` is accessed, importing `rigfit` or running `rigfit inspect` works on lightweight CPU-only environments without PyTorch or CUDA.
 
-## The 5-Stage Neural Assembly Pipeline
+## The Assembly Pipeline
+
+Every `.glb` in `parts_raw/` is one object and is placed once. Nothing is mirrored, split or added: for two shoulder guards, give two files.
 
 ### Stage 1 — Camera Calibration (`calibrate.py`)
 Fits an orthographic camera per concept view to the bare base mesh: a coarse search over size and height, then gradient descent on silhouettes, colours and edges (`nvdiffrast`).
 
-### Stage 2 — Multi-View Grounding (`grounding.py`, `segment.py`, `match.py`)
-Asks Gemini (`--gemini-model`) for each part's boxes and points in every view, what it looks like there, how many of it there are, and which part lies over which. A model that holds both of a pair in one file is recognised by its shape, whatever the answer says. The question carries pictures of the loose parts and of the bare base, not the parts' names. SAM turns each box into a mask (`segment.py`): SAM 3.1 from a hosted provider if its key is in the environment (`FAL_KEY` or `FAL_API_KEY`), asked with the part's description and its box; otherwise SAM 2.1 on this machine, asked with the box and the points, its weights downloaded once. A key that is set is meant: if the provider fails, so does the run. A pixel that several masks claim goes to the one of their parts it looks most like (DINOv2 patch features and colour, against renderings of the parts, `match.py`). Saved masks in the cache directory are used instead where there are any, unless another model is asked for.
+### Stage 2 — Parts in the Views (`grounding.py`, `segment.py`, `match.py`)
+Finds out which part every pixel of the views shows.
 
-Without Gemini (no key for it, or `--gemini-model none`), SAM 2.1 cuts every view into pieces, prompted by a grid of points only, and each piece goes to the 3D model, a part or the bare base, whose renderings look most like it (DINOv2 patch features and colour, `match.py`). A part seen on the left and the right but never in the middle is a pair. These pieces do not overlap, and nothing says which part lies over which.
+- **Where a part is:** Gemini (`--gemini-model`) is asked once per scene, with the concept views and a picture of each loose part. All it answers is a box per part and view and a few words on what the part looks like there. It is not told the parts' names, and not asked which part lies over which.
+- **Its pixels:** SAM turns each box into a mask. If the key of a hosted provider is in the environment (`FAL_KEY` or `FAL_API_KEY`), SAM 3.1 is asked with the box and the words; otherwise SAM 2.1 on this machine is asked with the box, its weights downloaded once. A key that is set is meant: if the provider fails, so does the run.
+- **Pixels several masks claim** go to the one of their parts they look most like: DINOv2 patch features and colour, against renderings of the parts.
+- **Without Gemini** (no key for it, or `--gemini-model none`), SAM 2.1 cuts every view into pieces, prompted by a grid of points only, and each piece goes to the 3D model, a part or the bare base, whose renderings look most like it. Two parts that mirror one another look the same to it and can be swapped.
+
+Saved answers and masks in the cache directory are used again, unless another model is asked for.
 
 ### Stage 2b — Cameras Aimed at the Base (`reshape.py`)
-Moves each concept view's camera, and brings all of them to one size, to where the bare base covers the pixels the view's label map gives the base and none of the background. Where a view shows a part the base cannot be seen, so those pixels do not count. The later stages read the parts' pixels through these cameras.
+Moves each concept view's camera, and brings all of them to one size, to where the bare base covers the pixels the views give the base and none of the background. Where a view shows a part the base cannot be seen, so those pixels do not count. The later stages read the parts' pixels through these cameras.
 
 **Warp (`warp.py`, `--warp`, default `model`):** The same fit is made once more with the base free to be longer or shorter along each of its three axes. If that moves no point of it by more than 1 % of a picture, nothing is changed. Otherwise `model` gives the base those proportions, its joints and animations with it; `image` leaves the base and gives the pictures and their masks the base's proportions; `none` does not look. It is affine: the base is never bent.
 
-### Stage 3 — Dense DINOv2 Correspondences & Ortho PnP (`dino.py`, `pnp_init.py`)
-Renders each unplaced 3D part from a uniform multi-view spherical grid, extracts dense DINOv2 patch descriptors, matches them against the grounded concept regions, and solves closed-form orthographic PnP + RANSAC to recover global 3D orientation (`SO(3)`) and scale without getting trapped in local rotational minima.
-
-### Stage 4 — Joint Typed Pose Optimization (`solve_pose.py`, `kinematics.py`)
-Jointly refines all part transforms via differentiable silhouette, depth, and layer-order rendering under an Augmented Lagrangian objective:
-- Strict similarity (`Sim(3)`) on rigid and bilaterally mirrored parts (shared reflected transforms).
-- Bounded anisotropic scaling on hollow draped shells.
-- Deterministic Quality Gate checking tube-limb alignment and silhouette IoU, with automatic exclusion re-seeding and best-iterate rollback.
-- **Choice between candidates (`features.py`):** Outlines tell where a part is and how large, not which way round: a part turned half round covers the same pixels. So each fitted candidate is tried all four ways round where it stands: as fitted, and turned half round about each of the part's own axes through the middle of its box. Each is rendered in full detail over the base and compared with the concept views where they show the part, by the cosine between DINOv2 patch features, where every patch of the view counts with the most similar of the rendered patches at and around its place. The one taken has the highest product of that and of the overlap of its outline with the part's pixels.
+### Stages 3 and 4 — Pose of Each Part (`solve_pose.py`, `features.py`)
+- **Start:** The part's pixels in all views together give the box it fills in 3D, and with it its size and place for any rotation.
+- **Search:** 48 rotations are rendered over the base in one batch and scored by outline, colour and edges. The best ones, and some of them turned half round, go on.
+- **Refine:** Rotation, size and place of all candidates are fitted at once by gradient descent through `nvdiffrast`. With `--affine` the part may also be sized along each of its axes.
+- **Choose:** Outlines tell where a part is and how large, not which way round: a part turned half round covers the same pixels. So each candidate is tried all four ways round where it stands, as fitted and turned half round about each of its own axes. Each is rendered in full detail over the base and compared with the concept views by DINOv2 patch features. The one taken has the highest product of that and of the overlap of its outline with the part's pixels.
 
 ### Stage 4b — Reshape to the Concept Views (`reshape.py`)
-Moves, turns, grows and bends the posed parts until the scene, rendered through the calibrated cameras, shows what the concept views' label maps show. All parts are solved at once by gradient descent on antialiased label renders:
+Moves, turns, grows and bends the posed parts until the scene, rendered through the cameras, shows what the concept views show. All parts are solved at once by gradient descent on antialiased label renders.
 - **Every part:** Has one cubic B-spline lattice and stays outside the base. Staying outside only changes a part's shape: where it is, how it is turned and how large it is, the concept views alone decide.
-- **Affine (`--affine`, on by default):** What the lattice does is split in two. The affine part is the symmetric part of the matrix that best fits the displacement of the part's points: its proportions change the same way everywhere. Without it, Stage 4 does not size the part per axis either.
+- **Affine (`--affine`, on by default):** What the lattice does is split in two. The affine part is the symmetric part of the matrix that best fits the displacement of the part's points: its proportions change the same way everywhere.
 - **Deform (`--deform`, default 1, 0 to 4):** The free-form deformation that is left. Both are charged by their squared strain, at separate prices; `--deform` divides the second. A part whose deform is 0 may be mounted into the base.
 - **Neither:** The part keeps its exact shape and is only moved, turned and sized as a whole.
 
-### Stage 5 — Rigid-Preserving Contact Fitting & Export (`deform.py`, `export.py`, `vol_cage.py`, `warp_bvh.py`, `crossings.py`)
-The contact fitting runs only with `--contact`, between Stage 4b and Stage 5b. It resolves mesh-to-mesh intersections without crushing hard-surface geometry:
-- **Parts that never deform (`--deform PART=0`):** Preserves their shape via symmetric `Sim(3)` micro-clearance against Warp GPU BVH signed distances.
-- **All other parts:** Adapts only colliding regions via a rest-anchored volumetric B-spline cage (`vol_cage.py`) followed by localized C++ `ipctk` exact edge/triangle crossing polish (`crossings.py`).
-- **Deformation budget (`freedom.py`, `--deform`, default 1, 0 to 4):** Scales the shells' per-vertex displacement cap (3.8% of the base bounding-box diagonal at 1.0, down to 1.6% on stiff shells) and cage drift limit, and divides the rest-anchor weight by the same factor. Rigid parts are unaffected.
-- **Export (`export.py`, pure-Python CPU-safe):** Denormalizes every fitted part back to world space and writes either a single Khronos-validated modular `.glb` (`--output-mode assembled`), separated `base.glb` + `parts/<name>.glb` files with a glTF 2.0 `SE(3)` placement manifest `assembly.json` (`--output-mode parts`, supporting `--part-frame local|world`), or both (`--output-mode both`), preserving the original base skeleton, inverse-bind matrices, animations, and PBR materials.
+### Stage 5 — Contacts, optional (`deform.py`, `warp_bvh.py`, `crossings.py`)
+Runs only with `--contact`, between Stage 4b and Stage 5b. It resolves intersections of meshes, at the price of a looser match to the views. Parts are taken from the inside out, in the order the views show.
+- **Parts that never deform (`--deform PART=0`):** are moved and sized by a few percent at most, as a whole.
+- **All other parts:** Vertices inside the base or an inner part are pushed out along Warp BVH distances, smoothed over the mesh and capped (`--deform` scales the cap).
+- **Gate:** A change is kept only if the exact count of crossing triangles goes down.
 
 ### Stage 5b — Layer Order (`reshape.py`)
-Puts stacked layers in the order the concept views show. Along every camera ray, the surfaces lying on the part a view shows there, or with it on the ground (the base and the parts that never deform), are sorted a small margin apart, and the part shown comes to the front. Rigid parts do not move. The others stay out of the ground, except under a rigid part that a view shows lying on the ground closer than that margin: there they go under the rigid part.
+Puts stacked layers in the order the concept views show. Along every camera ray, the surfaces lying on the part a view shows there, or with it on the ground (the base and the parts that never deform), are sorted a small margin apart, and the part shown comes to the front. Parts that never deform do not move. The others stay out of the ground, except under such a part that a view shows lying on the ground closer than that margin: there they go under it. Which part lies over which, in `assembly.json`, is read off here too.
 
-### Optional Stage 6 — VLM Visual Critic (`critic.py`)
-Enabled with `--critic`: renders the assembled turnaround and inspects per-part chirality and orientation, triggering targeted re-solve passes only when a repair strictly improves the critique score.
+### Export (`export.py`, CPU only)
+Brings every fitted part back to world space and writes either one modular `.glb` (`--output-mode assembled`), separate `base.glb` + `parts/<name>.glb` files with a glTF 2.0 `SE(3)` placement manifest `assembly.json` (`--output-mode parts`, with `--part-frame local|world`), or both (`--output-mode both`). The base keeps its skeleton, inverse-bind matrices, animations, and PBR materials.
 
 ## Host Bridges
 

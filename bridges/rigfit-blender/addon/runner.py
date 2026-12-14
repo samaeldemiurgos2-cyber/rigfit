@@ -22,10 +22,9 @@ CARDINAL_VIEWS: tuple[str, ...] = ("front", "left", "back", "right")
 VALID_AXES: tuple[str, ...] = ("+X", "-X", "+Y", "-Y", "+Z", "-Z")
 VALID_OUTPUT_MODES: tuple[str, ...] = ("assembled", "parts", "both")
 VALID_PART_FRAMES: tuple[str, ...] = ("local", "world")
-# Mirrors rigfit.pipeline.flex; the add-on never imports rigfit (license isolation).
-DEFAULT_FLEX = 1.0
-FLEX_MIN = 0.25
-FLEX_MAX = 4.0
+# Mirrors rigfit.pipeline.freedom; the add-on never imports rigfit (license isolation).
+DEFAULT_DEFORM = 1.0
+DEFORM_MAX = 4.0
 
 _ENV_PROBE_SCRIPT = (
     "import importlib.util, json, platform\n"
@@ -50,12 +49,13 @@ class AssembleOptions:
     """CLI options for ``rigfit assemble`` runs."""
 
     device: str = "cuda"
-    critic: bool = False
+    contact: bool = False
     up_axis: str = "+Y"
     forward_axis: str = "+Z"
     output_mode: str = "assembled"
     part_frame: str = "local"
-    flex: float = DEFAULT_FLEX
+    deform: float = DEFAULT_DEFORM
+    config: str = ""
 
 
 @dataclass(frozen=True)
@@ -392,9 +392,9 @@ def build_assemble_command(
         raise ValueError(
             f"Invalid part_frame {opts.part_frame!r}; expected one of {VALID_PART_FRAMES}"
         )
-    flex = float(opts.flex)
-    if not FLEX_MIN <= flex <= FLEX_MAX:
-        raise ValueError(f"flex must be from {FLEX_MIN:g} to {FLEX_MAX:g}, got {opts.flex!r}")
+    deform = float(opts.deform)
+    if not 0.0 <= deform <= DEFORM_MAX:
+        raise ValueError(f"deform must be from 0 to {DEFORM_MAX:g}, got {opts.deform!r}")
 
     cmd = [
         str(Path(python_exe)),
@@ -411,10 +411,12 @@ def build_assemble_command(
         cmd.extend(["--output-mode", opts.output_mode])
     if opts.part_frame != "local":
         cmd.extend(["--part-frame", opts.part_frame])
-    if flex != DEFAULT_FLEX:
-        cmd.extend(["--flex", f"{flex:g}"])
-    if opts.critic:
-        cmd.append("--critic")
+    if opts.config:
+        cmd.extend(["--config", str(Path(opts.config).resolve())])
+    if deform != DEFAULT_DEFORM:
+        cmd.extend(["--deform", f"{deform:g}"])
+    if opts.contact:
+        cmd.append("--contact")
     return cmd
 
 
@@ -485,24 +487,8 @@ def check_environment(
 
 
 def _count_parts(data: Mapping[str, Any]) -> int:
-    critic_parts = data.get("critic_parts")
-    if isinstance(critic_parts, Mapping) and critic_parts:
-        return len(critic_parts)
-
-    part_files = data.get("part_files")
-    if isinstance(part_files, Mapping) and part_files:
-        return len(part_files)
-
-    by_pair = data.get("crossings_by_pair")
-    if isinstance(by_pair, Mapping) and by_pair:
-        names: set[str] = set()
-        for key in by_pair:
-            for token in str(key).split("<->"):
-                cleaned = token.strip()
-                if cleaned and cleaned != "base":
-                    names.add(cleaned)
-        return len(names)
-    return 0
+    parts = data.get("parts")
+    return len(parts) if isinstance(parts, Mapping) else 0
 
 
 def parse_report(report_path: str | Path) -> AssemblySummary:
@@ -536,8 +522,10 @@ def parse_report(report_path: str | Path) -> AssemblySummary:
     else:
         manifest_path = None
 
-    crossings_before = data.get("crossings_before")
-    crossings_after = data.get("crossings_after")
+    # -1: not counted, because the contact stage did not run
+    crossings_before, crossings_after = (
+        None if (n := data.get(key)) is None or n < 0 else n for key in ("crossings_before", "crossings_after")
+    )
     duration_s = data.get("total_s")
     part_count = _count_parts(data)
 
@@ -548,8 +536,6 @@ def parse_report(report_path: str | Path) -> AssemblySummary:
         segments.append(f"crossings: {crossings_before} -> {crossings_after}")
     if duration_s is not None:
         segments.append(f"time: {float(duration_s):.1f}s")
-    if data.get("critic_overall") is not None:
-        segments.append(f"critic: {data['critic_overall']}/10")
 
     return AssemblySummary(
         status="completed",

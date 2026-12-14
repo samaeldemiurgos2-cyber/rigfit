@@ -13,12 +13,12 @@ short_description: Concept-guided 3D multi-part assembly onto any base mesh
 
 # RigFit — Concept-Guided 3D Assembly Demo
 
-Interactive web demo for [RigFit](https://github.com/weilueluo/rigfit): place and contact-fit unplaced 3D part meshes (Tripo3D, Hunyuan3D, Meshy, or artist-made) onto any base 3D mesh guided by turnaround concept art.
+Interactive web demo for [RigFit](https://github.com/weilueluo/rigfit): place and reshape unplaced 3D part meshes (Tripo3D, Hunyuan3D, Meshy, or artist-made) onto any base 3D mesh guided by turnaround concept art.
 
 ## Hardware & Requirements
 
-- **ZeroGPU / CUDA GPU Space (T4 / L4 / A10G)** with `nvdiffrast` installed for running the 5-stage neural assembly pipeline (`rigfit assemble`).
-- Set `GEMINI_API_KEY` under **Settings → Variables and secrets** for Stage 2 semantic grounding.
+- **ZeroGPU / CUDA GPU Space (T4 / L4 / A10G)** with `nvdiffrast` installed for running the assembly (`rigfit assemble`).
+- Set `GEMINI_API_KEY` (strongly recommended) and `FAL_KEY` (recommended) under **Settings → Variables and secrets**: they find the parts in the views far more reliably. Without them everything runs on the Space's GPU.
 - **CPU fallback:** On CPU hardware without a GPU, you can still load the synthetic example scene, stage inputs, and inspect `.glb` meshes.
 
 ## Deploy to Hugging Face Spaces
@@ -26,7 +26,7 @@ Interactive web demo for [RigFit](https://github.com/weilueluo/rigfit): place an
 1. Create a new Space on Hugging Face with **SDK: Gradio** (`5.20.0`).
 2. Copy `README.md`, `requirements.txt`, and `app.py` from `demos/hf_space/` into your Space repository.
 3. Select **ZeroGPU** or a **CUDA GPU** hardware tier.
-4. Add `GEMINI_API_KEY` under **Settings → Variables and secrets**.
+4. Add `GEMINI_API_KEY` and `FAL_KEY` under **Settings → Variables and secrets**.
 
 ## Run Locally
 

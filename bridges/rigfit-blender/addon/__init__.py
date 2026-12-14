@@ -6,7 +6,7 @@ from __future__ import annotations
 bl_info = {
     "name": "RigFit",
     "author": "RigFit Contributors",
-    "version": (0, 2, 0),
+    "version": (0, 3, 0),
     "blender": (3, 6, 0),
     "location": "View3D > Sidebar > RigFit",
     "description": "Concept-guided multi-part 3D assembly and contact fitting via RigFit",
@@ -106,22 +106,28 @@ if bpy is not None:
             ),
             default="local",
         )
-        flex: bpy.props.FloatProperty(
-            name="Flex",
+        deform: bpy.props.FloatProperty(
+            name="Deform",
             description=(
-                "How far RigFit may reshape soft parts to resolve intersections "
-                "(1 = default; raise to about 2 if an inner layer still pokes through an outer one)"
+                "How freely parts may bend to match the views "
+                "(0 = never, 1 = default, a small amount). Set single parts in the settings file"
             ),
             default=1.0,
-            min=0.25,
+            min=0.0,
             max=4.0,
             step=25,
             precision=2,
         )
-        run_critic: bpy.props.BoolProperty(
-            name="Run VLM Critic",
-            description="Run optional Stage 6 visual critic after assembly",
+        contact: bpy.props.BoolProperty(
+            name="Resolve Contacts",
+            description="Also run the contact stage: fewer mesh crossings, a looser match to the views",
             default=False,
+        )
+        config_file: bpy.props.StringProperty(
+            name="Settings File",
+            description="Optional YAML or JSON file with RigFit settings, also for single parts (rigfit assemble --config)",
+            default="",
+            subtype="FILE_PATH",
         )
 
         # Environment & run readout fields

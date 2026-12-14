@@ -1,12 +1,12 @@
 [project]
 name = "rigfit-comfyui"
 description = "ComfyUI custom nodes for RigFit: concept-guided 3D multi-part assembly and contact fitting."
-version = "0.2.0"
+version = "0.3.0"
 license = { file = "LICENSE" }
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
-    "rigfit[gpu]>=0.2.0",
+    "rigfit[gpu]>=0.3.0",
     "numpy>=1.26",
     "Pillow>=10",
     "trimesh>=4",

@@ -19,6 +19,7 @@ MESH_EXTENSIONS = (".glb", ".gltf", ".obj", ".ply", ".stl")
 DEVICES = ["cuda", "cpu"]
 OUTPUT_MODES = ["assembled", "parts", "both"]
 PART_FRAMES = ["local", "world"]
+WARPS = ["model", "image", "none"]
 
 _INSTALL_HINT = (
     "RigFit GPU dependencies (torch, transformers, warp-lang, nvdiffrast) are not installed. "
@@ -277,7 +278,7 @@ def _load_assemble_scene():
 
 
 class RigFitAssemble:
-    """Concept-guided multi-view 3D part placement and contact fitting via RigFit."""
+    """Put 3D parts onto a base as the concept views show them, via RigFit."""
 
     CATEGORY = CATEGORY
     RETURN_TYPES = ("STRING", "IMAGE", "STRING")
@@ -300,19 +301,52 @@ class RigFitAssemble:
                 "output_dir": ("STRING", {"default": "", "multiline": False}),
                 "output_mode": (OUTPUT_MODES, {"default": "assembled"}),
                 "part_frame": (PART_FRAMES, {"default": "local"}),
-                "skip_deform": ("BOOLEAN", {"default": False}),
+                "contact": (
+                    "BOOLEAN",
+                    {
+                        "default": False,
+                        "tooltip": (
+                            "Also run the contact stage: fewer mesh crossings, "
+                            "a looser match to the views"
+                        ),
+                    },
+                ),
                 "device": (DEVICES, {"default": "cuda"}),
-                "flex": (
+                "deform": (
                     "FLOAT",
                     {
                         "default": 1.0,
-                        "min": 0.25,
+                        "min": 0.0,
                         "max": 4.0,
                         "step": 0.25,
                         "tooltip": (
-                            "How far RigFit may reshape soft parts to resolve intersections "
-                            "(1 = default; raise to about 2 if an inner layer still pokes "
-                            "through an outer one)"
+                            "How freely the parts may bend to match the views "
+                            "(0 = never, 1 = default, a small amount)"
+                        ),
+                    },
+                ),
+                "affine": (
+                    "BOOLEAN",
+                    {"default": True, "tooltip": "Whether the parts' proportions may change"},
+                ),
+                "warp": (
+                    WARPS,
+                    {
+                        "default": "model",
+                        "tooltip": (
+                            "What gives way where the views show the base with other "
+                            "proportions than its model has"
+                        ),
+                    },
+                ),
+                "gemini_model": (
+                    "STRING",
+                    {
+                        "default": "",
+                        "multiline": False,
+                        "tooltip": (
+                            "Empty: the default model if there is a key for Gemini, else none. "
+                            "'none' finds the parts on this machine"
                         ),
                     },
                 ),
@@ -330,9 +364,12 @@ class RigFitAssemble:
         output_dir: str = "",
         output_mode: str = "assembled",
         part_frame: str = "local",
-        skip_deform: bool = False,
+        contact: bool = False,
         device: str = "cuda",
-        flex: float = 1.0,
+        deform: float = 1.0,
+        affine: bool = True,
+        warp: str = "model",
+        gemini_model: str = "",
     ) -> tuple[str, Any, str]:
         base_str = _clean_path_str(base_mesh_path)
         if not base_str:
@@ -370,11 +407,14 @@ class RigFitAssemble:
             report = assemble_scene(
                 scene_dir=scene_dir,
                 out_dir=out_root,
-                n_stage5_steps=0 if skip_deform else 130,
                 device=device,
                 output_mode=output_mode,
                 part_frame=part_frame,
-                deform=float(flex),
+                deform=float(deform),
+                affine=bool(affine),
+                contact=bool(contact),
+                warp=warp,
+                gemini_model=gemini_model.strip() or None,
             )
         finally:
             shutil.rmtree(staging_root, ignore_errors=True)
@@ -389,16 +429,8 @@ class RigFitAssemble:
                 report_dict.get("glb") or (out_root / f"{scene_name}_assembled.glb")
             )
 
-        preview_candidates = [
-            Path(report_dict["preview"]) if report_dict.get("preview") else None,
-            out_root / "stage5_final.png",
-            out_root / "stage2_masks.png",
-        ]
-        preview_file = next(
-            (cand for cand in preview_candidates if cand is not None and cand.is_file()),
-            None,
-        )
-        if preview_file is not None:
+        preview_file = Path(report_dict.get("preview") or out_root / "stage5_final.png")
+        if preview_file.is_file():
             preview_image = load_comfy_image(preview_file)
         else:
             preview_image = pil_to_comfy_image(comfy_image_to_pil(front_image))
@@ -408,8 +440,6 @@ class RigFitAssemble:
             "glb": report_dict.get("glb"),
             "output_mode": output_mode,
             "part_frame": part_frame if output_mode in ("parts", "both") else None,
-            "skip_deform": bool(skip_deform),
-            "flex": float(flex),
             "device": device,
             "part_count": len(part_paths),
         }

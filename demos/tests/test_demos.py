@@ -138,7 +138,7 @@ def test_hf_space_synthetic_and_mocked_assembly(tmp_path, monkeypatch):
 
     monkeypatch.setattr(app, "_runtime_status", lambda: (True, "Mock CUDA GPU"))
 
-    def fake_assemble_scene(*, scene_dir: Path, out_dir: Path, run_critic: bool = False, device: str = "cuda"):
+    def fake_assemble_scene(*, scene_dir: Path, out_dir: Path, contact: bool = False, device: str = "cuda"):
         assert (scene_dir / "meta.json").is_file()
         assert (scene_dir / "base.glb").is_file()
         assert len(list((scene_dir / "parts_raw").glob("*.glb"))) == 2
@@ -162,6 +162,7 @@ def test_hf_space_synthetic_and_mocked_assembly(tmp_path, monkeypatch):
         left_img=view_paths["left"],
         back_img=view_paths["back"],
         right_img=view_paths["right"],
+        contact=True,
         work_dir=tmp_path / "run",
     )
     assert glb_out is not None and Path(glb_out).is_file()
@@ -169,7 +170,7 @@ def test_hf_space_synthetic_and_mocked_assembly(tmp_path, monkeypatch):
     assert rep["status"] == "assembled"
     assert rep["crossings_before"] == 100
     assert rep["crossings_after"] == 0
-    assert "Assembly Complete" in md
+    assert "Assembly Complete" in md and "`100` → `0`" in md
 
 
 def test_hf_space_unavailable_gpu_and_missing_inputs(tmp_path, monkeypatch):

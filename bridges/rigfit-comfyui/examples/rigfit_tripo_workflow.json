@@ -240,7 +240,10 @@
         "local",
         false,
         "cuda",
-        1.0
+        1.0,
+        true,
+        "model",
+        ""
       ]
     },
     {

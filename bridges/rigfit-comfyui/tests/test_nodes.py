@@ -98,16 +98,19 @@ def test_node_mappings_and_comfy_schema_validity() -> None:
         "output_dir",
         "output_mode",
         "part_frame",
-        "skip_deform",
+        "contact",
         "device",
-        "flex",
+        "deform",
+        "affine",
+        "warp",
+        "gemini_model",
     }
     assert asm_inputs["optional"]["output_mode"][0] == ["assembled", "parts", "both"]
     assert asm_inputs["optional"]["part_frame"][0] == ["local", "world"]
     assert asm_inputs["optional"]["device"][0] == ["cuda", "cpu"]
-    flex_type, flex_spec = asm_inputs["optional"]["flex"]
-    assert flex_type == "FLOAT"
-    assert (flex_spec["default"], flex_spec["min"], flex_spec["max"]) == (1.0, 0.25, 4.0)
+    deform_type, deform_spec = asm_inputs["optional"]["deform"]
+    assert deform_type == "FLOAT"
+    assert (deform_spec["default"], deform_spec["min"], deform_spec["max"]) == (1.0, 0.0, 4.0)
     assert class_map["RigFitAssemble"].RETURN_TYPES == ("STRING", "IMAGE", "STRING")
     assert class_map["RigFitScanMeshFolder"].RETURN_TYPES == ("STRING", "STRING", "INT")
 
@@ -201,19 +204,17 @@ def test_assemble_orchestration_mocked(
         *,
         scene_dir: Path,
         out_dir: Path,
-        n_stage5_steps: int = 130,
         device: str = "cuda",
         output_mode: str = "assembled",
         part_frame: str = "local",
-        deform: float = 1.0,
+        **settings,
     ) -> dict:
         captured["scene_dir"] = Path(scene_dir)
         captured["out_dir"] = Path(out_dir)
-        captured["n_stage5_steps"] = n_stage5_steps
         captured["device"] = device
         captured["output_mode"] = output_mode
         captured["part_frame"] = part_frame
-        captured["deform"] = deform
+        captured["settings"] = settings
 
         meta = json.loads((scene_dir / "meta.json").read_text(encoding="utf-8"))
         captured["meta"] = meta
@@ -249,17 +250,19 @@ def test_assemble_orchestration_mocked(
         back_image=back,
         right_image=right,
         output_dir=str(out_dir),
-        skip_deform=True,
+        contact=True,
         device="cuda",
-        flex=2.0,
+        deform=2.0,
+        affine=False,
+        warp="none",
+        gemini_model=" none ",
     )
 
     assert captured["meta"] == {"up_axis": "+Y", "forward_axis": "+Z"}
     assert captured["staged_views"] == ["back.png", "front.png", "left.png", "right.png"]
     assert captured["staged_parts"] == ["cape.glb", "helmet.glb"]
-    assert captured["n_stage5_steps"] == 0
     assert captured["device"] == "cuda"
-    assert captured["deform"] == 2.0
+    assert captured["settings"] == {"deform": 2.0, "affine": False, "contact": True, "warp": "none", "gemini_model": "none"}
     assert abs(captured["front_mean"] - 0.2) < 0.01
     assert not captured["scene_dir"].exists()
 
@@ -272,8 +275,6 @@ def test_assemble_orchestration_mocked(
     metrics = json.loads(metrics_json)
     assert metrics["crossings_before"] == 12
     assert metrics["crossings_after"] == 0
-    assert metrics["skip_deform"] is True
-    assert metrics["flex"] == 2.0
     assert metrics["device"] == "cuda"
     assert metrics["part_count"] == 2
 
@@ -283,16 +284,14 @@ def test_assemble_orchestration_mocked(
         *,
         scene_dir: Path,
         out_dir: Path,
-        n_stage5_steps: int = 130,
         device: str = "cuda",
         output_mode: str = "assembled",
         part_frame: str = "local",
-        deform: float = 1.0,
+        **settings,
     ):
-        captured_fb["n_stage5_steps"] = n_stage5_steps
         captured_fb["output_mode"] = output_mode
         captured_fb["part_frame"] = part_frame
-        captured_fb["deform"] = deform
+        captured_fb["settings"] = settings
         captured_fb["parts"] = sorted(p.name for p in (scene_dir / "parts_raw").glob("*.glb"))
         manifest = out_dir / "assembly.json"
         manifest.write_text(json.dumps({"schema": "rigfit.assembly.v1"}), encoding="utf-8")
@@ -313,13 +312,11 @@ def test_assemble_orchestration_mocked(
         output_dir=str(fb_out),
         output_mode="parts",
         part_frame="world",
-        skip_deform=False,
         device="cpu",
     )
-    assert captured_fb["n_stage5_steps"] == 130
     assert captured_fb["output_mode"] == "parts"
     assert captured_fb["part_frame"] == "world"
-    assert captured_fb["deform"] == 1.0
+    assert captured_fb["settings"] == {"deform": 1.0, "affine": True, "contact": False, "warp": "model", "gemini_model": None}
     assert captured_fb["parts"] == ["cape.glb", "helmet.glb"]
     assert Path(fb_path) == fb_out / "assembly.json"
     assert json.loads(fb_metrics_json)["output_mode"] == "parts"

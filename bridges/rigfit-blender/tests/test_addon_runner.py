@@ -113,7 +113,7 @@ def test_build_assemble_command_and_validation(tmp_path):
         py,
         scene,
         out_root,
-        options=runner.AssembleOptions(device="cuda:0", critic=True),
+        options=runner.AssembleOptions(device="cuda:0", contact=True),
     )
     assert cmd == [
         str(py),
@@ -125,22 +125,23 @@ def test_build_assemble_command_and_validation(tmp_path):
         str(out_root.resolve()),
         "--device",
         "cuda:0",
-        "--critic",
+        "--contact",
     ]
 
     cmd_default = runner.build_assemble_command(py, scene, out_root)
-    assert "--critic" not in cmd_default
-    assert "--flex" not in cmd_default
+    assert not {"--contact", "--deform", "--config"} & set(cmd_default)
     assert cmd_default[cmd_default.index("--device") + 1] == "cuda"
 
-    cmd_flex = runner.build_assemble_command(
-        py, scene, out_root, options=runner.AssembleOptions(flex=2.0)
+    settings = tmp_path / "hero.yaml"
+    cmd_set = runner.build_assemble_command(
+        py, scene, out_root, options=runner.AssembleOptions(deform=2.0, config=str(settings))
     )
-    assert cmd_flex[cmd_flex.index("--flex") + 1] == "2"
+    assert cmd_set[cmd_set.index("--deform") + 1] == "2"
+    assert cmd_set[cmd_set.index("--config") + 1] == str(settings.resolve())
 
-    with pytest.raises(ValueError, match="flex"):
+    with pytest.raises(ValueError, match="deform"):
         runner.build_assemble_command(
-            py, scene, out_root, options=runner.AssembleOptions(flex=10.0)
+            py, scene, out_root, options=runner.AssembleOptions(deform=10.0)
         )
 
     cmd_parts = runner.build_assemble_command(
@@ -219,10 +220,10 @@ def test_parse_report_separated_parts_and_gltf_to_blender_matrix(tmp_path):
                 "part_frame": "local",
                 "glb": None,
                 "assembly_manifest": str(manifest),
-                "part_files": {"helmet": str(parts_dir / "helmet.glb")},
+                "parts": {"helmet": {}},
                 "total_s": 8.0,
-                "crossings_before": 5,
-                "crossings_after": 0,
+                "crossings_before": -1,
+                "crossings_after": -1,
             }
         ),
         encoding="utf-8",
@@ -233,6 +234,7 @@ def test_parse_report_separated_parts_and_gltf_to_blender_matrix(tmp_path):
     assert summary.output_glb is None
     assert summary.assembly_manifest == manifest.resolve()
     assert summary.part_count == 1
+    assert summary.crossings_before is None and "crossings" not in summary.summary_text
 
     loaded = runner.load_assembly_manifest(manifest)
     assert loaded["base"]["resolved_file"] == (out_dir / "base.glb").resolve()
@@ -259,12 +261,7 @@ def test_parse_report(tmp_path):
                 "total_s": 34.5,
                 "crossings_before": 95,
                 "crossings_after": 2,
-                "crossings_by_pair": {
-                    "base<->jacket": 1,
-                    "base<->hat": 0,
-                    "jacket<->hat": 1,
-                },
-                "critic_overall": 9,
+                "parts": {"jacket": {}, "hat": {}},
             }
         ),
         encoding="utf-8",
@@ -276,7 +273,7 @@ def test_parse_report(tmp_path):
     assert summary.crossings_after == 2
     assert summary.part_count == 2
     assert summary.duration_s == pytest.approx(34.5)
-    assert "critic: 9/10" in summary.summary_text
+    assert "crossings: 95 -> 2" in summary.summary_text
 
 
 def test_scene_staging_and_validation(tmp_path):
@@ -351,7 +348,6 @@ def test_run_assemble_with_mocked_subprocess(tmp_path):
                     "total_s": 12.3,
                     "crossings_before": 20,
                     "crossings_after": 0,
-                    "crossings_by_pair": {"base<->coat": 0},
                 }
             ),
             encoding="utf-8",

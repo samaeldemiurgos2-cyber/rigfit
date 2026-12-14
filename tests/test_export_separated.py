@@ -22,7 +22,6 @@ from rigfit.pipeline.export import (
     GLTF_TO_SOLVER,
     SOLVER_TO_GLTF,
     compute_layer_indices,
-    mirror_proper_rotation,
     reconstruct_part_world_mesh,
     solver_se3_to_gltf,
 )
@@ -33,16 +32,6 @@ def _se3_from_rot_t(rot: np.ndarray, t: np.ndarray) -> np.ndarray:
     mat[:3, :3] = rot
     mat[:3, 3] = t
     return mat
-
-
-def _mirror_mesh_world(mesh, side_axis: np.ndarray, name: str):
-    """Mirror a mesh in solver world space across the plane through origin normal to side_axis."""
-    s = np.asarray(side_axis, dtype=np.float64)
-    s = s / np.linalg.norm(s)
-    m_ref = np.eye(3, dtype=np.float64) - 2.0 * np.outer(s, s)
-    verts = mesh.vertices @ m_ref.T
-    faces = mesh.faces[:, [0, 2, 1]].copy()  # flip winding to keep outward normals
-    return replace(mesh, vertices=verts, faces=faces, name=name)
 
 
 def _build_demo_parts(box):
@@ -64,98 +53,36 @@ def _build_demo_parts(box):
         _se3_from_rot_t(r_cape, np.array([0.0, 0.22, 1.05])),
     )
 
-    # 3. Bilateral rigid pauldron pair mirrored across +X sagittal plane
-    side_axis = np.array([1.0, 0.0, 0.0], dtype=np.float64)
+    # 3. Rigid pauldron over the cape
     r_pauldron = Rotation.from_euler("xyz", [20.0, 30.0, -25.0], degrees=True).as_matrix()
-    m_pauldron_local = box(size=(0.22, 0.24, 0.18), name="pauldron")
     m_pauldron_world = transform_mesh(
-        m_pauldron_local, _se3_from_rot_t(r_pauldron, np.array([0.34, 0.02, 1.38]))
+        box(size=(0.22, 0.24, 0.18), name="pauldron"), _se3_from_rot_t(r_pauldron, np.array([0.34, 0.02, 1.38]))
     )
-    m_pauldron_mir_world = _mirror_mesh_world(m_pauldron_world, side_axis, name="pauldron_mirror")
-    r_pauldron_mir = mirror_proper_rotation(r_pauldron, side_axis)
 
-    parts = [m_helmet_world, m_cape_world, m_pauldron_world, m_pauldron_mir_world]
+    parts = [m_helmet_world, m_cape_world, m_pauldron_world]
     part_info = {
-        "helmet": PartExportInfo(
-            source_part="helmet.glb",
-            kinematic_class="rigid",
-            attachment_mode="rigid_mounted",
-            deformed=False,
-            rotation_solver=r_helmet,
-            stage4_scale=(1.05, 1.02, 1.04),
-            stage5r_scale=1.03,
-            stage5r_shift_solver_m=(0.01, -0.005, 0.002),
-        ),
-        "cape": PartExportInfo(
-            source_part="cape.glb",
-            kinematic_class="draped_shell",
-            attachment_mode="surface_contact",
-            deformed=True,
-            rotation_solver=r_cape,
-            stage4_scale=(1.0, 1.0, 1.0),
-        ),
-        "pauldron": PartExportInfo(
-            source_part="pauldron.glb",
-            kinematic_class="rigid",
-            attachment_mode="surface_contact",
-            deformed=False,
-            rotation_solver=r_pauldron,
-            stage4_scale=(0.95, 0.95, 0.95),
-            split_bilateral=True,
-        ),
-        "pauldron_mirror": PartExportInfo(
-            source_part="pauldron.glb",
-            mirror_of="pauldron",
-            kinematic_class="rigid",
-            attachment_mode="surface_contact",
-            deformed=False,
-            rotation_solver=r_pauldron_mir,
-            stage4_scale=(0.95, 0.95, 0.95),
-            split_bilateral=True,
-        ),
+        "helmet": PartExportInfo(rotation_solver=r_helmet),
+        "cape": PartExportInfo(kinematic_class="deformable", deformed=True, rotation_solver=r_cape),
+        "pauldron": PartExportInfo(rotation_solver=r_pauldron),
     }
     # layer_edges use RigFit's (outer, inner) convention: pauldron is worn over cape
     layer_edges = [("pauldron", "cape")]
-    return parts, part_info, layer_edges, side_axis
+    return parts, part_info, layer_edges
 
 
-def test_mirror_proper_rotation_preserves_so3() -> None:
-    rng = np.random.default_rng(7)
-    axes = [
-        np.array([1.0, 0.0, 0.0]),
-        np.array([0.0, 1.0, 0.0]),
-        np.array([0.0, 0.0, 1.0]),
-        np.array([1.0, 2.0, -0.5]),
-    ]
-    special_rots = [
-        np.eye(3),
-        Rotation.from_euler("z", 90.0, degrees=True).as_matrix(),
-        Rotation.from_euler("y", 90.0, degrees=True).as_matrix(),
-        *[Rotation.random(random_state=rng).as_matrix() for _ in range(8)],
-    ]
-    for side in axes:
-        for rot in special_rots:
-            r_mir = mirror_proper_rotation(rot, side)
-            assert np.allclose(r_mir.T @ r_mir, np.eye(3), atol=1e-7)
-            assert np.isclose(np.linalg.det(r_mir), 1.0, atol=1e-7)
-
-
-def test_compute_layer_indices_dag_mirror_and_cycle() -> None:
+def test_compute_layer_indices_dag_and_cycle() -> None:
     # (outer, inner): vest over shirt, coat over vest, pauldron over coat
     idx, over = compute_layer_indices(
-        ["shirt", "vest", "coat", "pauldron", "pauldron_mirror"],
+        ["shirt", "vest", "coat", "pauldron"],
         layer_edges=[("vest", "shirt"), ("coat", "vest"), ("pauldron", "coat")],
-        mirror_of={"pauldron_mirror": "pauldron"},
     )
     assert idx == {
         "shirt": 0,
         "vest": 1,
         "coat": 2,
         "pauldron": 3,
-        "pauldron_mirror": 3,
     }
     assert over["pauldron"] == ["coat"]
-    assert over["pauldron_mirror"] == ["coat"]
 
     # Cycle resilience: must terminate cleanly and return valid non-negative integers
     cyc, _ = compute_layer_indices(["a", "b"], layer_edges=[("a", "b"), ("b", "a")])
@@ -165,7 +92,7 @@ def test_compute_layer_indices_dag_mirror_and_cycle() -> None:
 
 def test_export_separated_local_roundtrip_and_gltf_math(humanoid, box, tmp_path: Path) -> None:
     base_mesh = humanoid.meshes[0]
-    parts, part_info, layer_edges, side_axis = _build_demo_parts(box)
+    parts, part_info, layer_edges = _build_demo_parts(box)
 
     out_dir = tmp_path / "hero_out"
     res = export_separated_parts(
@@ -178,17 +105,16 @@ def test_export_separated_local_roundtrip_and_gltf_math(humanoid, box, tmp_path:
         base_asset=humanoid,
         part_info=part_info,
         layer_edges=layer_edges,
-        side_axis=side_axis,
     )
 
     manifest_path = res["manifest_path"]
     assert manifest_path == out_dir / "assembly.json"
     assert manifest_path.is_file()
     assert res["base_glb"].is_file()
-    assert len(res["part_files"]) == 4
+    assert len(res["part_files"]) == 3
 
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    assert manifest["schema_version"] == "1.0"
+    assert manifest["schema_version"] == "1.1"
     assert manifest["scene"] == "hero"
     assert manifest["part_frame"] == "local"
     assert manifest["coordinate_system"] == {
@@ -259,22 +185,17 @@ def test_export_separated_local_roundtrip_and_gltf_math(humanoid, box, tmp_path:
 
     # Check semantic & provenance metadata
     assert by_name_manifest["helmet"]["kinematic_class"] == "rigid"
-    assert by_name_manifest["helmet"]["attachment_mode"] == "rigid_mounted"
     assert by_name_manifest["helmet"]["deformed"] is False
-    assert by_name_manifest["helmet"]["raw_transform"]["stage5r_scale"] == pytest.approx(1.03)
-    assert by_name_manifest["cape"]["kinematic_class"] == "draped_shell"
+    assert by_name_manifest["cape"]["kinematic_class"] == "deformable"
     assert by_name_manifest["cape"]["deformed"] is True
     assert by_name_manifest["cape"]["layer_index"] == 0
     assert by_name_manifest["pauldron"]["layer_index"] == 1
     assert by_name_manifest["pauldron"]["layer_over"] == ["cape"]
-    assert by_name_manifest["pauldron_mirror"]["mirror_of"] == "pauldron"
-    assert by_name_manifest["pauldron_mirror"]["layer_index"] == 1
-    assert by_name_manifest["pauldron_mirror"]["raw_transform"]["split_bilateral"] is True
 
 
 def test_export_separated_world_frame_has_identity_transforms(box, tmp_path: Path) -> None:
     base_mesh = box(size=(0.6, 0.4, 1.8), center=(0.0, 0.0, 0.9), name="base")
-    parts, part_info, layer_edges, side_axis = _build_demo_parts(box)
+    parts, part_info, layer_edges = _build_demo_parts(box)
 
     out_dir = tmp_path / "world_out"
     res = export_separated_parts(
@@ -285,7 +206,6 @@ def test_export_separated_world_frame_has_identity_transforms(box, tmp_path: Pat
         part_frame="world",
         part_info=part_info,
         layer_edges=layer_edges,
-        side_axis=side_axis,
     )
     manifest = res["manifest"]
     assert manifest["part_frame"] == "world"

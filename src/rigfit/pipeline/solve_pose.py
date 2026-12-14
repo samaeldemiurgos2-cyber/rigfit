@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import make_dataclass, replace
+from dataclasses import make_dataclass
 
 import numpy as np
 import torch
@@ -15,10 +15,8 @@ from rigfit.pipeline.features import resemblance
 from rigfit.pipeline.grounding import SceneGrounding
 from rigfit.pipeline.warp_bvh import WarpMeshBVH, warp_sdf
 
-PartPose = make_dataclass("PartPose", ["name", "rotation", "scale", "translation", ("mirror_pair", bool, False), ("split_bilateral", bool, False), ("score", float, 0.0)])
+PartPose = make_dataclass("PartPose", ["name", "rotation", "scale", "translation", ("score", float, 0.0)])
 
-def twin_name(pid: str) -> str:
-    return (pid[:-2] + "_r") if pid.endswith("_l") else (pid + "_r")
 def _axis_rot(axis: np.ndarray, angle: float) -> np.ndarray:
     u = C.unit(axis).astype(np.float64)
     K = np.array([[0, -u[2], u[1]], [u[2], 0, -u[0]], [-u[1], u[0], 0]], np.float64)
@@ -42,17 +40,13 @@ def _rsz_2d(xs: list[torch.Tensor], res: int, mode: str = "nearest") -> torch.Te
     return F.interpolate(torch.stack(xs).unsqueeze(1), (res, res), mode=mode, **kw)[:, 0]
 def _rsz_rgb(xs: list[torch.Tensor], res: int) -> torch.Tensor:
     return F.interpolate(torch.stack(xs).permute(0, 3, 1, 2), (res, res), mode="bilinear", align_corners=False).permute(0, 2, 3, 1)
-def _visual_hull_bbox(views: dict[str, CalibratedConceptView], masks: dict[str, np.ndarray], b_min: np.ndarray, b_max: np.ndarray, B: np.ndarray, mid_side: float, mirror: bool):
+def _visual_hull_bbox(views: dict[str, CalibratedConceptView], masks: dict[str, np.ndarray], b_min: np.ndarray, b_max: np.ndarray, B: np.ndarray, mid_side: float):
     ext, b_mid = np.maximum(b_max - b_min, 1e-3), 0.5 * (b_min + b_max)
     if not (vis := [vn for vn in C.CARDINAL_VIEWS if vn in views and vn in masks and int(masks[vn].sum()) >= 20]):
         return b_mid.astype(np.float32), (0.35 * ext).astype(np.float32), np.array([True, True, True])
     side_u, up_u, fwd_u, axis_vals = B[:, 0], B[:, 1], B[:, 2], {0: [], 1: [], 2: []}
     for vn in vis:
         cam, (ys, xs) = views[vn].cam, np.where(masks[vn])
-        if mirror and vn in ("front", "back"):
-            pw0 = cam.center_3d + ((xs - 0.5 * cam.img_size) / cam.px_per_m)[:, None] * cam.right[None] - ((ys - 0.5 * cam.img_size) / cam.px_per_m)[:, None] * cam.up[None]
-            if (keep := (pw0 @ side_u) >= mid_side).sum() >= 15:
-                xs, ys = xs[keep], ys[keep]
         (x0, x1), (y0, y1) = np.percentile(xs, [1.5, 98.5]), np.percentile(ys, [1.5, 98.5])
         c2 = np.array([[x0, y0], [x1, y0], [x0, y1], [x1, y1]], dtype=np.float32)
         pb = (cam.center_3d[None] + ((c2[:, 0] - 0.5 * cam.img_size) / cam.px_per_m)[:, None] * cam.right[None] - ((c2[:, 1] - 0.5 * cam.img_size) / cam.px_per_m)[:, None] * cam.up[None]) @ B
@@ -66,21 +60,17 @@ def _visual_hull_bbox(views: dict[str, CalibratedConceptView], masks: dict[str, 
             pmin[ax], pmax[ax] = min(v[0] for v in strong), max(v[1] for v in strong)
     hull_ext, hull_c = np.maximum(pmax - pmin, 0.04 * float(np.linalg.norm(ext))), (0.5 * (pmin + pmax)) @ B.T
     if not constr[0]:
-        hull_c = hull_c + ((mid_side + (0.42 * float((b_max - b_min) @ np.abs(side_u)) if mirror else 0.0)) - float(np.dot(hull_c, side_u))) * side_u
+        hull_c = hull_c + (mid_side - float(np.dot(hull_c, side_u))) * side_u
     if not constr[2]:
         hull_c = hull_c + float(np.dot(b_mid - hull_c, fwd_u)) * fwd_u
     return hull_c.astype(np.float32), hull_ext.astype(np.float32), constr
-def _mirror_batch(verts: torch.Tensor, faces: torch.Tensor, vcol: torch.Tensor, norms: torch.Tensor, side_t: torch.Tensor, mid_side: float):
-    v_m = verts - 2.0 * ((verts * side_t[None, None]).sum(-1, keepdim=True) - mid_side) * side_t[None, None]
-    n_m = norms - 2.0 * (norms * side_t[None, None]).sum(-1, keepdim=True) * side_t[None, None]
-    return torch.cat([verts, v_m], 1), torch.cat([faces, faces[:, [0, 2, 1]] + verts.shape[1]], 0), torch.cat([vcol, vcol], 0), torch.cat([norms, n_m], 1)
 def _solve_single_part(pid: str, pgpu: C.GpuMesh, views: dict[str, CalibratedConceptView], masks: dict[str, np.ndarray], hull_masks: dict[str, np.ndarray], occ_masks: dict[str, np.ndarray],
-                       base_bvh: WarpMeshBVH, b_min: np.ndarray, b_max: np.ndarray, B: np.ndarray, mid_side: float, mirror: bool, soft: bool, ren: C.NvDiffRenderer, device: str) -> PartPose:
+                       base_bvh: WarpMeshBVH, b_min: np.ndarray, b_max: np.ndarray, B: np.ndarray, mid_side: float, soft: bool, ren: C.NvDiffRenderer, device: str) -> PartPose:
     vnames = [vn for vn in C.CARDINAL_VIEWS if vn in views]
     vis_v = torch.tensor([1.0 if (vn in masks and int(masks[vn].sum()) >= 20) else 0.0 for vn in vnames], device=device)
     vw = (vis_v if float(vis_v.sum()) > 0 else torch.ones(len(vnames), device=device)).view(1, len(vnames), 1, 1)
     cams, base_ext, side_t = [views[vn].cam for vn in vnames], float(np.linalg.norm(b_max - b_min)), torch.tensor(B[:, 0], device=device, dtype=torch.float32)
-    hull_c, hull_ext, constr = _visual_hull_bbox(views, hull_masks, b_min, b_max, B, mid_side, mirror)
+    hull_c, hull_ext, constr = _visual_hull_bbox(views, hull_masks, b_min, b_max, B, mid_side)
     vp, fp, vcp, nmp = pgpu.verts_proxy, pgpu.faces_proxy, pgpu.vcol_proxy, pgpu.norms_proxy
     vc_np = vp.detach().cpu().numpy()
     def _fit_st(R_arr: np.ndarray):
@@ -104,7 +94,7 @@ def _solve_single_part(pid: str, pgpu: C.GpuMesh, views: dict[str, CalibratedCon
         ec = C.sobel_corr(px.view_as(alp), py.view_as(alp), gxt[None], gyt[None], wr.detach() if detach_ec else wr, (1, 2, 3), unsigned=True)
         return dice, out_p, l_col, ec
     sax, svals = min(pgpu.sym_axes, key=pgpu.sym_axes.get), sorted(pgpu.sym_axes.values())
-    use_sym = (not mirror) and (svals[0] < 0.015) and (svals[1] > 1.35 * svals[0]) and (abs(float(np.dot(hull_c, B[:, 0])) - mid_side) < 0.14 * base_ext)
+    use_sym = (svals[0] < 0.015) and (svals[1] > 1.35 * svals[0]) and (abs(float(np.dot(hull_c, B[:, 0])) - mid_side) < 0.14 * base_ext)
     R_bank = _rotation_bank_48(B, sax)
     s_init, t_init = _fit_st(R_bank)
     torch.cuda.empty_cache()  # the sweep needs gigabytes for a moment, outside torch: not on top of what the last part left in torch's cache
@@ -113,12 +103,11 @@ def _solve_single_part(pid: str, pgpu: C.GpuMesh, views: dict[str, CalibratedCon
     with torch.no_grad():
         R_t = torch.tensor(R_bank, device=device)
         v_b, n_b = (vp[None] @ R_t.transpose(1, 2)) * torch.tensor(s_init, device=device)[:, None, None] + torch.tensor(t_init, device=device)[:, None], nmp[None] @ R_t.transpose(1, 2)
-        col, alp, dep = ren.render_poses_multiview_vcol(*(_mirror_batch(v_b, fp, vcp, n_b, side_t, mid_side) if mirror else (v_b, fp, vcp, n_b)), cams, resolution=128, antialias=False)
+        col, alp, dep = ren.render_poses_multiview_vcol(v_b, fp, vcp, n_b, cams, resolution=128, antialias=False)
         dice, out_p, l_col, ec = _score_vis(col, alp, alp * (dep < bd128[None] + 0.015).float(), m128, o128, rgb128, sd128, gx128, gy128, 0.004, False)
         pen_sdf = F.relu(-base_bvh.query_sdf(v_b[:, sub].reshape(-1, 3))[0]).clamp(max=0.15 * base_ext).view(len(R_bank), -1).mean(1) / max(base_ext, 1e-4)
-        l_mir = F.relu(mid_side + 0.004 * base_ext - (v_b[:, sub] * side_t).sum(-1)).mean(1) / max(base_ext, 1e-4) if mirror else 0.0
         l_sym = (1.0 - (R_t[:, :, sax] * side_t[None]).sum(-1).abs()) if use_sym else 0.0
-        scores = (2.1 * dice - 1.9 * l_col + 0.45 * ec - 8.0 * out_p - 0.8 * pen_sdf - 3.0 * l_mir - 0.22 * l_sym).cpu().numpy()
+        scores = (2.1 * dice - 1.9 * l_col + 0.45 * ec - 8.0 * out_p - 0.8 * pen_sdf - 0.22 * l_sym).cpu().numpy()
     def _ang(A: np.ndarray, D: np.ndarray) -> float:
         return float(np.arccos(np.clip((np.trace(A.T @ D) - 1.0) * 0.5, -1.0, 1.0)))
     cands: list[np.ndarray] = []
@@ -144,18 +133,17 @@ def _solve_single_part(pid: str, pgpu: C.GpuMesh, views: dict[str, CalibratedCon
     def _eval(da: torch.Tensor, ls: torch.Tensor, an: torch.Tensor, tr: torch.Tensor, Rb: torch.Tensor = R_base):
         Rm, sc = C.rodrigues_t(da, max_rad=0.65) @ Rb, torch.exp(ls.clamp(-4.0, 4.0)[:, None] + an.clamp(-0.14, 0.14))
         v_b, n_b = ((vp[None] * sc[:, None]) @ Rm.transpose(1, 2)) + tr[:, None], F.normalize((nmp[None] / sc[:, None]) @ Rm.transpose(1, 2), dim=-1)
-        col, alp, dep = ren.render_poses_multiview_vcol(*(_mirror_batch(v_b, fp, vcp, n_b, side_t, mid_side) if mirror else (v_b, fp, vcp, n_b)), cams, resolution=160, antialias=True)
+        col, alp, dep = ren.render_poses_multiview_vcol(v_b, fp, vcp, n_b, cams, resolution=160, antialias=True)
         dice, out_p, l_col, ec = _score_vis(col, alp, alp * torch.sigmoid((bd160[None] - dep) / 0.008 + 1.8), m160, o160, rgb160, sd160, gx160, gy160, 0.002, True)
         l_sdf = 24.0 * (F.relu(0.002 * base_ext - warp_sdf(v_b[:, sub].reshape(-1, 3), base_bvh).view(len(Rb), -1)).clamp(max=0.25 * base_ext) ** 2).mean(1) / (base_ext ** 2)
-        l_mir = F.relu(mid_side + 0.004 * base_ext - (v_b[:, sub] * side_t).sum(-1)).mean(1) / max(base_ext, 1e-4) if mirror else torch.zeros(len(Rb), device=device)
         l_sym = (1.0 - (Rm[:, :, sax] * side_t[None]).sum(-1).abs()) if use_sym else torch.zeros(len(Rb), device=device)
         l_ctr = w_ctr * (((tr * side_t[None]).sum(-1) - mid_side) / max(base_ext, 1e-4)) ** 2
-        return 1.0 - dice, 10.0 * out_p, l_col, ec, l_sdf, l_mir, l_sym, 0.8 * (an ** 2).mean(1) + 18.0 * (l_mir ** 2) + 3.0 * l_mir + 0.25 * l_sym + l_ctr
+        return 1.0 - dice, 10.0 * out_p, l_col, ec, l_sdf, 0.8 * (an ** 2).mean(1) + 0.25 * l_sym + l_ctr
     for step in range(n_st):
         for pg in opt.param_groups:
             pg["lr"] = 0.0012 + 0.5 * (0.012 - 0.0012) * (1.0 + np.cos(np.pi * step / n_st))
         opt.zero_grad()
-        l_dice, l_out, l_col, ec, l_sdf, _, _, l_reg = _eval(d_aa, log_s, aniso, trans)
+        l_dice, l_out, l_col, ec, l_sdf, l_reg = _eval(d_aa, log_s, aniso, trans)
         per = 2.0 * l_dice + l_out + 1.85 * l_col + 0.10 * (1.0 - ec) + l_sdf + l_reg
         per.sum().backward()
         opt.step()
@@ -179,13 +167,13 @@ def _solve_single_part(pid: str, pgpu: C.GpuMesh, views: dict[str, CalibratedCon
         scenes = []
         for k in range(len(Rm)):
             geo = (((pgpu.verts_full * sc[k]) @ Rm[k].T + tr[k])[None], pgpu.faces_full, pgpu.vcol_full, F.normalize((pgpu.norms_full / sc[k]) @ Rm[k].T, dim=-1)[None])
-            col, alp, dep = ren.render_poses_multiview_vcol(*(_mirror_batch(*geo, side_t, mid_side) if mirror else geo), cams, resolution=pictures.shape[1], antialias=False)
+            col, alp, dep = ren.render_poses_multiview_vcol(*geo, cams, resolution=pictures.shape[1], antialias=False)
             scenes.append(torch.where(((alp[0] > 0.5) & (dep[0] < base_depth))[..., None], col[0], ground))
         seen = vis_v > 0
         looks = fit * resemblance(pictures[seen], torch.stack([torch.tensor(masks[vn], device=device) for vn in vnames])[seen], torch.stack(scenes)[:, seen])
         win = int(torch.argmax(looks))  # where no picture shows the part, the candidate the sweep ranked first
     R_w = Rm[win].cpu().numpy().astype(np.float32)
-    return PartPose(pid, R_w, sc[win].cpu().numpy().astype(np.float32), tr[win].cpu().numpy().astype(np.float32), mirror, False, float(looks[win]))
+    return PartPose(pid, R_w, sc[win].cpu().numpy().astype(np.float32), tr[win].cpu().numpy().astype(np.float32), float(looks[win]))
 def solve_stages3_4(base_mesh: Mesh, part_meshes: dict[str, Mesh], part_gpus: dict[str, C.GpuMesh], views: dict[str, CalibratedConceptView],
                     grounding: SceneGrounding, up: np.ndarray, fwd: np.ndarray, ren: C.NvDiffRenderer, affine: Mapping[str, bool], device: str = "cuda") -> tuple[dict[str, PartPose], dict[str, Mesh]]:
     """The parts posed to the views. One whose ``affine`` is off keeps its proportions; any other may be sized along each of its axes on its own."""
@@ -194,37 +182,18 @@ def solve_stages3_4(base_mesh: Mesh, part_meshes: dict[str, Mesh], part_gpus: di
     B, bv = np.stack([side_u, up_u, fwd_u], axis=1).astype(np.float32), base_mesh.vertices.astype(np.float32)
     b_min, b_max = bv.min(0), bv.max(0)
     mid_side, base_bvh = float(0.5 * ((bv @ side_u).min() + (bv @ side_u).max())), WarpMeshBVH(bv, base_mesh.faces.astype(np.int32), device=device)
-    over_map = {p: {o for o, i in grounding.layer_edges if i == p and o in grounding.part_order} for p in grounding.part_order}
-    for _ in range(len(grounding.part_order)):
-        for p in grounding.part_order:
-            for q in list(over_map[p]):
-                over_map[p] |= over_map[q]
     vnames = [vn for vn in C.CARDINAL_VIEWS if vn in views]
-    poses, work_m, work_g = {}, {}, {}
+    poses = {}
     for p_idx, pid in enumerate(grounding.part_order, 1):
         pg = grounding.parts[pid]
-        mu, gu = part_meshes[pid], part_gpus[pid]
-        did_split = (half := C.split_disjoint_bilateral_pair(mu, gu)) is not None  # one model that holds both of a pair: whoever counts may well say one
-        mirror = did_split or pg.instance_count >= 2
-        if did_split:
-            mu, gu = half, C.build_gpu_mesh(half, pid, center=True, proxy_faces=8000, device=device)
-        work_m[pid], work_g[pid] = mu, gu
-        excl = {vn: ((grounding.label_maps[vn] == p_idx) if vn in grounding.label_maps else pg.union_masks.get(vn, np.zeros_like(views[vn].fg))) for vn in vnames}
-        occ = {vn: (np.logical_or.reduce([grounding.parts[q].union_masks[vn] for q in over_map[pid] if vn in grounding.parts[q].union_masks])
-                    if any(vn in grounding.parts[q].union_masks for q in over_map[pid]) else np.zeros_like(views[vn].fg)) for vn in vnames}
+        excl = {vn: grounding.label_maps[vn] == p_idx for vn in vnames}
+        occ = {vn: (grounding.label_maps[vn] > 0) & ~excl[vn] for vn in vnames}  # any other part may hide this one
         hull_m = {}
         for vn in vnames:
-            H, W, bm = *views[vn].fg.shape, np.zeros(views[vn].fg.shape, dtype=bool)
-            for inst in (pg.boxes_raw.get(vn) or []):
-                if "box_2d" in inst and len(inst["box_2d"]) == 4:
-                    y0, x0, y1, x1 = inst["box_2d"]
-                    bm[max(0, int(y0 * H / 1000)):min(H, int(y1 * H / 1000)), max(0, int(x0 * W / 1000)):min(W, int(x1 * W / 1000))] = True
-            hull_m[vn] = excl[vn] | (occ[vn] & (pg.union_masks.get(vn, excl[vn]) | bm))
-        poses[pid] = replace(_solve_single_part(pid, gu, views, excl, hull_m, occ, base_bvh, b_min, b_max, B, mid_side, mirror, affine[pid], ren, device), split_bilateral=did_split)
-
-    posed_meshes: dict[str, Mesh] = {}
-    for pid in grounding.part_order:
-        posed_meshes[pid] = (mp := C.transform_mesh_aniso(work_m[pid], poses[pid].rotation, poses[pid].scale, work_g[pid].mid, poses[pid].translation))
-        if poses[pid].mirror_pair:
-            posed_meshes[twin_name(pid)] = replace(C.mirror_mesh_plane(mp, side_u, mid_side), name=twin_name(pid))
-    return poses, posed_meshes
+            (H, W), bm = views[vn].fg.shape, np.zeros(views[vn].fg.shape, dtype=bool)
+            if box := pg.boxes.get(vn):
+                y0, x0, y1, x1 = box
+                bm[max(0, int(y0 * H / 1000)):min(H, int(y1 * H / 1000)), max(0, int(x0 * W / 1000)):min(W, int(x1 * W / 1000))] = True
+            hull_m[vn] = excl[vn] | (occ[vn] & (pg.masks[vn] | bm))
+        poses[pid] = _solve_single_part(pid, part_gpus[pid], views, excl, hull_m, occ, base_bvh, b_min, b_max, B, mid_side, affine[pid], ren, device)
+    return poses, {pid: C.transform_mesh_aniso(part_meshes[pid], p.rotation, p.scale, part_gpus[pid].mid, p.translation) for pid, p in poses.items()}

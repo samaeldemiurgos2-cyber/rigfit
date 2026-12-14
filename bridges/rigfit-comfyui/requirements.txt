@@ -1,4 +1,4 @@
-rigfit[gpu]>=0.2.0
+rigfit[gpu]>=0.3.0
 numpy>=1.26
 Pillow>=10
 trimesh>=4
