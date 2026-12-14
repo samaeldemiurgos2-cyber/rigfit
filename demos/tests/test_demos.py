@@ -1,4 +1,4 @@
-"""Tests for RigFit Colab notebook and Hugging Face Gradio Space demos."""
+"""Tests for PartFit Colab notebook and Hugging Face Gradio Space demos."""
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ except ImportError:
     nbformat = None
 
 DEMOS_DIR = Path(__file__).resolve().parent.parent
-COLAB_NB_PATH = DEMOS_DIR / "colab_rigfit.ipynb"
+COLAB_NB_PATH = DEMOS_DIR / "colab_partfit.ipynb"
 HF_SPACE_DIR = DEMOS_DIR / "hf_space"
 HF_README_PATH = HF_SPACE_DIR / "README.md"
 HF_REQS_PATH = HF_SPACE_DIR / "requirements.txt"
@@ -35,7 +35,7 @@ FORBIDDEN_PATTERNS = (
 
 
 def _load_hf_app_module():
-    spec = importlib.util.spec_from_file_location("rigfit_hf_space_app", HF_APP_PATH)
+    spec = importlib.util.spec_from_file_location("partfit_hf_space_app", HF_APP_PATH)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
@@ -72,19 +72,19 @@ def test_colab_notebook_valid_nbformat_and_syntax():
     cells = raw["cells"]
     assert len(cells) >= 5
     assert cells[0]["cell_type"] == "markdown"
-    assert "https://github.com/weilueluo/rigfit" in _cell_source(cells[0])
+    assert "https://github.com/weilueluo/partfit" in _cell_source(cells[0])
 
     code_cells = [c for c in cells if c["cell_type"] == "code"]
     assert len(code_cells) >= 4
     joined_code = "\n".join(_cell_source(c) for c in code_cells)
     assert "git clone" in joined_code
-    assert "rigfit.cli" in joined_code
+    assert "partfit.cli" in joined_code
     assert "assemble" in joined_code
     assert "google.colab" in joined_code
 
     for idx, cell in enumerate(code_cells):
         py_src = _strip_ipython_magics(_cell_source(cell))
-        ast.parse(py_src, filename=f"colab_rigfit.ipynb#cell_{idx}")
+        ast.parse(py_src, filename=f"colab_partfit.ipynb#cell_{idx}")
 
 
 def test_colab_synthetic_cell_runs_end_to_end(tmp_path, monkeypatch):
@@ -92,7 +92,7 @@ def test_colab_synthetic_cell_runs_end_to_end(tmp_path, monkeypatch):
     synth_cell = next(c for c in raw["cells"] if c.get("id") == "synthetic-scene-demo")
     monkeypatch.chdir(tmp_path)
     ns: dict[str, object] = {}
-    exec(compile(_cell_source(synth_cell), "colab_rigfit.ipynb#synthetic-scene-demo", "exec"), ns)
+    exec(compile(_cell_source(synth_cell), "colab_partfit.ipynb#synthetic-scene-demo", "exec"), ns)
 
     scene_dir = Path(ns["SCENE_DIR"])  # type: ignore[arg-type]
     assert (scene_dir / "meta.json").is_file()
@@ -109,7 +109,7 @@ def test_hf_space_readme_frontmatter_and_requirements():
 
     meta = yaml.safe_load(parts[1])
     assert isinstance(meta, dict)
-    assert meta["title"] == "RigFit"
+    assert meta["title"] == "PartFit"
     assert meta["emoji"]
     assert meta["sdk"] == "gradio"
     assert str(meta["sdk_version"]).startswith("5.")
@@ -119,7 +119,7 @@ def test_hf_space_readme_frontmatter_and_requirements():
 
     reqs = HF_REQS_PATH.read_text(encoding="utf-8")
     assert "gradio" in reqs
-    assert "https://github.com/weilueluo/rigfit.git" in reqs
+    assert "https://github.com/weilueluo/partfit.git" in reqs
     assert "[gpu]" in reqs
 
 

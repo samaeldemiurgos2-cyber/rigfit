@@ -10,8 +10,8 @@ import pytest
 torch = pytest.importorskip("torch")
 dr = pytest.importorskip("nvdiffrast.torch")
 
-from rigfit.pipeline.common import OrthoCamera  # noqa: E402
-from rigfit.pipeline.reshape import LAYER, MARGIN, Lattice, Part, aim, reshape, stack  # noqa: E402
+from partfit.pipeline.common import OrthoCamera  # noqa: E402
+from partfit.pipeline.reshape import LAYER, MARGIN, Lattice, Part, aim, reshape, stack  # noqa: E402
 
 needs_gpu = pytest.mark.skipif(not torch.cuda.is_available(), reason="the rasteriser needs CUDA")
 PIXELS = 128

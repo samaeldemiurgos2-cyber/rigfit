@@ -3,7 +3,7 @@ requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "rigfit"
+name = "partfit"
 version = "0.3.0"
 description = "Concept-guided multi-part 3D assembly and contact fitting."
 readme = "README.md"
@@ -13,10 +13,10 @@ license-files = ["LICENSE", "NOTICE"]
 dependencies = ["numpy>=1.26", "scipy>=1.13", "Pillow>=10", "trimesh>=4", "PyYAML>=6"]
 
 [project.urls]
-Homepage = "https://github.com/weilueluo/rigfit"
-Repository = "https://github.com/weilueluo/rigfit"
-Documentation = "https://github.com/weilueluo/rigfit/tree/main/docs"
-Issues = "https://github.com/weilueluo/rigfit/issues"
+Homepage = "https://github.com/weilueluo/partfit"
+Repository = "https://github.com/weilueluo/partfit"
+Documentation = "https://github.com/weilueluo/partfit/tree/main/docs"
+Issues = "https://github.com/weilueluo/partfit/issues"
 
 [project.optional-dependencies]
 gpu = [
@@ -28,13 +28,13 @@ gpu = [
 dev = ["pytest>=8", "ruff>=0.8", "import-linter>=2.2"]
 
 [project.scripts]
-rigfit = "rigfit.cli:main"
+partfit = "partfit.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.setuptools.package-data]
-rigfit = ["py.typed"]
+partfit = ["py.typed"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

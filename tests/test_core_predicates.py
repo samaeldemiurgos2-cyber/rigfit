@@ -3,13 +3,13 @@ import sys
 import numpy as np
 import pytest
 
-from rigfit.core.predicates import (
+from partfit.core.predicates import (
     count_crossings,
     crossing_pairs,
     edge_triangle_intersection,
     orient3d,
 )
-from rigfit.core.topology import edges
+from partfit.core.topology import edges
 
 
 @pytest.mark.parametrize("z", [2.0**-1000, 1.0, 2.0**900])

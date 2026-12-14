@@ -10,8 +10,8 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from rigfit.codecs.gltf import GltfCodec
-from rigfit.core.types import Animation, Material, SkinWeights, Texture, Track
+from partfit.codecs.gltf import GltfCodec
+from partfit.core.types import Animation, Material, SkinWeights, Texture, Track
 
 
 def _asset(humanoid):
@@ -70,15 +70,15 @@ def test_round_trip_skin_pbr_uv_animation(humanoid, tmp_path, ext):
             r = subprocess.run([validator, "-o", str(path)], capture_output=True, timeout=60)
             issues = json.loads(r.stdout)["issues"]
             assert issues["numErrors"] == 0, issues
-        destination = os.getenv("RIGFIT_VALIDATION_SAMPLE")
+        destination = os.getenv("PARTFIT_VALIDATION_SAMPLE")
         if destination:
             shutil.copyfile(path, destination)
 
 
 @pytest.mark.parametrize("ext", [".obj", ".ply", ".stl"])
 def test_static_triangle_formats(box, tmp_path, ext):
-    from rigfit.codecs.obj_stl import StaticMeshCodec
-    from rigfit.core.types import Asset
+    from partfit.codecs.obj_stl import StaticMeshCodec
+    from partfit.core.types import Asset
 
     mesh = box((2, -3, 1), (0.2, 0.7, 1.3))
     path = tmp_path / ("bracket" + ext)
@@ -91,7 +91,7 @@ def test_static_triangle_formats(box, tmp_path, ext):
 
 
 def test_eight_influences_survive_export(box, tmp_path):
-    from rigfit.core.types import Asset, Skeleton
+    from partfit.core.types import Asset, Skeleton
 
     sk = Skeleton(
         tuple(f"j{i}" for i in range(8)), [-1, *range(7)], np.repeat(np.eye(4)[None], 8, axis=0)

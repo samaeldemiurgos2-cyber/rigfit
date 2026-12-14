@@ -1,18 +1,18 @@
 [importlinter]
-root_package = rigfit
+root_package = partfit
 include_external_packages = True
 
 [importlinter:contract:core]
 name = Core contains pure geometry primitives without codecs, GPU pipeline, or host runtimes
 type = forbidden
-source_modules = rigfit.core
+source_modules = partfit.core
 forbidden_modules =
-    rigfit.codecs
-    rigfit.pipeline
-    rigfit.cli
+    partfit.codecs
+    partfit.pipeline
+    partfit.cli
     bridges
-    rigfit_blender
-    rigfit_unreal_import
+    partfit_blender
+    partfit_unreal_import
     unreal
     bpy
     torch
@@ -24,13 +24,13 @@ forbidden_modules =
 [importlinter:contract:codecs]
 name = Codecs do not import the GPU pipeline or host runtimes
 type = forbidden
-source_modules = rigfit.codecs
+source_modules = partfit.codecs
 forbidden_modules =
-    rigfit.pipeline
-    rigfit.cli
+    partfit.pipeline
+    partfit.cli
     bridges
-    rigfit_blender
-    rigfit_unreal_import
+    partfit_blender
+    partfit_unreal_import
     unreal
     bpy
     torch
@@ -40,13 +40,13 @@ forbidden_modules =
     igl
 
 [importlinter:contract:hosts]
-name = Host bridges and excluded runtimes stay outside rigfit
+name = Host bridges and excluded runtimes stay outside partfit
 type = forbidden
-source_modules = rigfit
+source_modules = partfit
 forbidden_modules =
     bridges
-    rigfit_blender
-    rigfit_unreal_import
+    partfit_blender
+    partfit_unreal_import
     bpy
     unreal
     igl

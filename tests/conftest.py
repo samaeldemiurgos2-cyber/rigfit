@@ -1,8 +1,8 @@
 import numpy as np
 import pytest
 
-from rigfit.core.topology import join_meshes
-from rigfit.core.types import (
+from partfit.core.topology import join_meshes
+from partfit.core.types import (
     Asset,
     Mesh,
     Skeleton,

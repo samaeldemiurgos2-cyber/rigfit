@@ -1,0 +1,170 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""PartFit Blender 4.2+ Extension and 3.6-4.x Add-on entry point."""
+
+from __future__ import annotations
+
+bl_info = {
+    "name": "PartFit",
+    "author": "PartFit Contributors",
+    "version": (0, 3, 0),
+    "blender": (3, 6, 0),
+    "location": "View3D > Sidebar > PartFit",
+    "description": "Concept-guided multi-part 3D assembly and contact fitting via PartFit",
+    "category": "Object",
+}
+
+try:
+    import bpy
+except ImportError:  # pragma: no cover - allows importing runner/bl_info outside Blender
+    bpy = None
+
+
+def _poll_base_object(_self, obj) -> bool:
+    return obj.type in {"MESH", "ARMATURE"}
+
+
+if bpy is not None:
+
+    class PartFitPreferences(bpy.types.AddonPreferences):
+        bl_idname = __package__ or __name__
+
+        python_executable: bpy.props.StringProperty(
+            name="Python Executable",
+            description=(
+                "Path to the Python executable (or virtualenv folder) with partfit[gpu] installed"
+            ),
+            subtype="FILE_PATH",
+            default="",
+        )
+        work_dir: bpy.props.StringProperty(
+            name="Working Directory (Optional)",
+            description=(
+                "Optional folder for exported GLBs and reports; "
+                "leave blank to use an auto-cleaned temporary directory"
+            ),
+            subtype="DIR_PATH",
+            default="",
+        )
+        timeout_seconds: bpy.props.IntProperty(
+            name="Subprocess Timeout (s)",
+            description="Maximum seconds to wait for partfit assemble",
+            default=1800,
+            min=30,
+            max=7200,
+        )
+
+        def draw(self, _context):
+            layout = self.layout
+            layout.prop(self, "python_executable")
+            layout.prop(self, "work_dir")
+            layout.prop(self, "timeout_seconds")
+            layout.operator("partfit.check_env", text="Verify PartFit Environment", icon="CHECKMARK")
+
+    class PartFitSceneProperties(bpy.types.PropertyGroup):
+        base_object: bpy.props.PointerProperty(
+            name="Base Object",
+            description="Base mesh or armature to assemble parts onto (defaults to active object)",
+            type=bpy.types.Object,
+            poll=_poll_base_object,
+        )
+        parts_collection: bpy.props.PointerProperty(
+            name="Parts Collection",
+            description="Collection of part meshes to assemble (or select meshes in 3D View)",
+            type=bpy.types.Collection,
+        )
+        concept_views_dir: bpy.props.StringProperty(
+            name="Concept Views Folder",
+            description="Folder containing turnaround PNGs (front.png, left.png, back.png, right.png)",
+            subtype="DIR_PATH",
+            default="",
+        )
+        device: bpy.props.EnumProperty(
+            name="Device",
+            description="Compute device for PartFit",
+            items=(
+                ("cuda", "CUDA", "Run PartFit on NVIDIA GPU (recommended)"),
+                ("cpu", "CPU", "Run PartFit on CPU"),
+            ),
+            default="cuda",
+        )
+        output_mode: bpy.props.EnumProperty(
+            name="Output Mode",
+            description="Export one merged GLB, separated part GLBs + assembly.json, or both",
+            items=(
+                ("assembled", "Assembled GLB", "Single merged GLB containing base and all parts"),
+                ("parts", "Separated Parts", "Individual fitted part GLBs + assembly.json placement manifest"),
+                ("both", "Both", "Write both the assembled GLB and separated part GLBs + assembly.json"),
+            ),
+            default="assembled",
+        )
+        part_frame: bpy.props.EnumProperty(
+            name="Part Frame",
+            description="Vertex frame for separated part GLBs",
+            items=(
+                ("local", "Local Origin + Transform", "Center each part at its origin and place via SE(3) in assembly.json"),
+                ("world", "World Space (Baked)", "Bake final world pose into each part GLB with identity transform"),
+            ),
+            default="local",
+        )
+        deform: bpy.props.FloatProperty(
+            name="Deform",
+            description=(
+                "How freely parts may bend to match the views "
+                "(0 = never, 1 = default, a small amount). Set single parts in the settings file"
+            ),
+            default=1.0,
+            min=0.0,
+            max=4.0,
+            step=25,
+            precision=2,
+        )
+        contact: bpy.props.BoolProperty(
+            name="Resolve Contacts",
+            description="Also run the contact stage: fewer mesh crossings, a looser match to the views",
+            default=False,
+        )
+        config_file: bpy.props.StringProperty(
+            name="Settings File",
+            description="Optional YAML or JSON file with PartFit settings, also for single parts (partfit assemble --config)",
+            default="",
+            subtype="FILE_PATH",
+        )
+
+        # Environment & run readout fields
+        env_status: bpy.props.StringProperty(default="")
+        partfit_available: bpy.props.BoolProperty(default=False)
+        gpu_ready: bpy.props.BoolProperty(default=False)
+        last_status: bpy.props.StringProperty(default="")
+        last_summary: bpy.props.StringProperty(default="")
+        last_crossings_before: bpy.props.IntProperty(default=-1)
+        last_crossings_after: bpy.props.IntProperty(default=-1)
+        last_duration_s: bpy.props.FloatProperty(default=-1.0)
+        last_output_path: bpy.props.StringProperty(default="")
+
+
+def _all_classes() -> tuple:
+    from . import operators, ui
+
+    return (
+        PartFitPreferences,
+        PartFitSceneProperties,
+        *operators.CLASSES,
+        *ui.CLASSES,
+    )
+
+
+def register():
+    if bpy is None:
+        raise RuntimeError("PartFit Blender add-on can only be registered inside Blender")
+    for cls in _all_classes():
+        bpy.utils.register_class(cls)
+    bpy.types.Scene.partfit = bpy.props.PointerProperty(type=PartFitSceneProperties)
+
+
+def unregister():
+    if bpy is None:
+        return
+    if hasattr(bpy.types.Scene, "partfit"):
+        del bpy.types.Scene.partfit
+    for cls in reversed(_all_classes()):
+        bpy.utils.unregister_class(cls)

@@ -1,0 +1,24 @@
+schema_version = "1.0.0"
+
+id = "partfit_blender"
+version = "0.3.0"
+name = "PartFit"
+tagline = "Concept-guided multi-part 3D assembly and contact fitting"
+maintainer = "PartFit Contributors"
+type = "add-on"
+
+website = "https://github.com/weilueluo/partfit"
+tags = ["3D View", "Import-Export", "Mesh"]
+
+blender_version_min = "4.2.0"
+
+license = [
+  "SPDX:GPL-3.0-or-later",
+]
+
+copyright = [
+  "2026 PartFit Contributors",
+]
+
+[permissions]
+files = "Export scene GLBs and import fitted assembly GLBs"

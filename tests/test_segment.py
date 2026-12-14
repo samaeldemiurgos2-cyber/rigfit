@@ -5,7 +5,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from rigfit.pipeline import segment as S
+from partfit.pipeline import segment as S
 
 REGION = S.Region("front", "red cape", (0.25, 0.25, 0.75, 0.75))
 PICTURES = {"front": np.zeros((40, 40, 3), np.uint8)}

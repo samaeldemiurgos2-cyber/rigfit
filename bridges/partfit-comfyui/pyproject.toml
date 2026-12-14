@@ -1,0 +1,23 @@
+[project]
+name = "partfit-comfyui"
+description = "ComfyUI custom nodes for PartFit: concept-guided 3D multi-part assembly and contact fitting."
+version = "0.3.0"
+license = { file = "LICENSE" }
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "partfit[gpu]>=0.3.0",
+    "numpy>=1.26",
+    "Pillow>=10",
+    "trimesh>=4",
+]
+
+[project.urls]
+Repository = "https://github.com/weilueluo/partfit"
+Documentation = "https://github.com/weilueluo/partfit/tree/main/bridges/partfit-comfyui"
+"Bug Tracker" = "https://github.com/weilueluo/partfit/issues"
+
+[tool.comfy]
+PublisherId = "weilueluo"
+DisplayName = "PartFit"
+Icon = ""

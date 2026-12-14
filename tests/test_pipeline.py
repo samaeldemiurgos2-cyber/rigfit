@@ -8,15 +8,15 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from rigfit import Asset, GltfCodec
-from rigfit.core.types import Mesh
+from partfit import Asset, GltfCodec
+from partfit.core.types import Mesh
 
 torch = pytest.importorskip("torch")
 pytest.importorskip("nvdiffrast")
 
-from rigfit.pipeline import common as C  # noqa: E402
-from rigfit.pipeline import grounding, solve_pose  # noqa: E402
-from rigfit.pipeline.pipeline import assemble_scene  # noqa: E402
+from partfit.pipeline import common as C  # noqa: E402
+from partfit.pipeline import grounding, solve_pose  # noqa: E402
+from partfit.pipeline.pipeline import assemble_scene  # noqa: E402
 
 SIZE = 400
 RED = torch.tensor([0.8, 0.1, 0.1])

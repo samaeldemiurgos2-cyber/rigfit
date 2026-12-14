@@ -6,9 +6,9 @@ import json
 
 import pytest
 
-from rigfit import Asset, GltfCodec, __version__, export_separated_parts
-from rigfit.cli import build_parser, main
-from rigfit.pipeline.freedom import affine, deform, per_part
+from partfit import Asset, GltfCodec, __version__, export_separated_parts
+from partfit.cli import build_parser, main
+from partfit.pipeline.freedom import affine, deform, per_part
 
 
 def test_cli_inspect_reads_glb(box, tmp_path, capsys) -> None:

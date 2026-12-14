@@ -1,7 +1,7 @@
 import numpy as np
 
-from rigfit.core.topology import components, cotangent, edges, unweld, weld
-from rigfit.core.transforms import se3_exp, se3_log
+from partfit.core.topology import components, cotangent, edges, unweld, weld
+from partfit.core.transforms import se3_exp, se3_log
 
 
 def test_weld_preserves_split_ids(seam):

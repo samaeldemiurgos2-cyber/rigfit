@@ -6,20 +6,20 @@ Assemble unplaced 3D part meshes (from Tripo3D, Hunyuan3D, Meshy, or artist expo
 
 - **Python 3.11+**
 - **NVIDIA CUDA GPU** (8+ GB VRAM recommended) 
-- **`GEMINI_API_KEY`** (optional, strongly recommended): Gemini finds the parts in the views, in one call per scene, for about 3 cents. A key of Vercel's AI Gateway (`AI_GATEWAY_API_KEY`) or of OpenRouter (`OPENROUTER_API_KEY`) does as well; if several are set, Google's own is used, then OpenRouter's. Without any, `rigfit` warns and finds them by what they look like, on your GPU: free, and no picture leaves your machine, but clearly worse ([comparison](#with-and-without-gemini))
+- **`GEMINI_API_KEY`** (optional, strongly recommended): Gemini finds the parts in the views, in one call per scene, for about 3 cents. A key of Vercel's AI Gateway (`AI_GATEWAY_API_KEY`) or of OpenRouter (`OPENROUTER_API_KEY`) does as well; if several are set, Google's own is used, then OpenRouter's. Without any, `partfit` warns and finds them by what they look like, on your GPU: free, and no picture leaves your machine, but clearly worse ([comparison](#with-and-without-gemini))
 - **`FAL_KEY`** (optional, recommended) for hosted SAM 3.1 masks, about one cent per part and view. Without it SAM 2.1 runs on your GPU. It is used together with Gemini only
 - A key that is set is used: if its service fails, the run stops and says why
 - **Internet on the first run**, to download the DINOv2 weights (about 350 MB) and, unless both keys are set, the SAM 2.1 weights (about 900 MB), cached by Hugging Face Hub afterwards
 
-> **Lightweight CPU install:** `pip install -e .` installs the pure-Python GLB/OBJ codecs and `rigfit inspect` without pulling PyTorch or CUDA dependencies.
+> **Lightweight CPU install:** `pip install -e .` installs the pure-Python GLB/OBJ codecs and `partfit inspect` without pulling PyTorch or CUDA dependencies.
 
 ## 2. Install
 
 ```bash
-git clone https://github.com/weilueluo/rigfit.git
-cd rigfit
+git clone https://github.com/weilueluo/partfit.git
+cd partfit
 
-# Install RigFit with GPU pipeline dependencies (PyTorch, DINOv2, SAM 2.1, Warp)
+# Install PartFit with GPU pipeline dependencies (PyTorch, DINOv2, SAM 2.1, Warp)
 pip install -e ".[gpu]"
 
 # Install NVIDIA nvdiffrast (separate non-commercial research license)
@@ -65,36 +65,36 @@ export GEMINI_API_KEY="your-key"
 export FAL_KEY="your-key"
 
 # Assemble one or more scenes (default: single merged GLB)
-rigfit assemble my_character --out rigfit_out
+partfit assemble my_character --out partfit_out
 
 # Export separated fitted part GLBs + assembly.json placement manifest
-rigfit assemble my_character --out rigfit_out --output-mode parts
+partfit assemble my_character --out partfit_out --output-mode parts
 
 # Export both the merged GLB and separated parts (optionally in baked world space)
-rigfit assemble my_character --out rigfit_out --output-mode both --part-frame local
+partfit assemble my_character --out partfit_out --output-mode both --part-frame local
 
 # Optional: let all parts deform further to match the views (default 1; see below)
-rigfit assemble my_character --out rigfit_out --deform 2
+partfit assemble my_character --out partfit_out --deform 2
 
 # Optional: set single parts (file names in parts_raw/, without .glb): the cape deforms more, the belt never, the sword keeps its exact shape
-rigfit assemble my_character --out rigfit_out --deform cape=3 belt=0 sword=0 --affine sword=0
+partfit assemble my_character --out partfit_out --deform cape=3 belt=0 sword=0 --affine sword=0
 
 # Optional: also resolve contacts (fewer mesh crossings, a looser match to the views)
-rigfit assemble my_character --out rigfit_out --contact
+partfit assemble my_character --out partfit_out --contact
 
 # Optional: if the views show the base with other proportions than its model, change the views instead of the model ("none": neither)
-rigfit assemble my_character --out rigfit_out --warp image
+partfit assemble my_character --out partfit_out --warp image
 
 # Optional: another Gemini model (see below), or none at all
-rigfit assemble my_character --out rigfit_out --gemini-model gemini-4-neon
-rigfit assemble my_character --out rigfit_out --gemini-model none
+partfit assemble my_character --out partfit_out --gemini-model gemini-4-neon
+partfit assemble my_character --out partfit_out --gemini-model none
 
 # Optional: take the settings from a file (see below)
-rigfit assemble my_character --out rigfit_out --config my_character.yaml
+partfit assemble my_character --out partfit_out --config my_character.yaml
 
-# Inspect any GLB/OBJ mesh or a RigFit assembly.json manifest
-rigfit inspect rigfit_out/my_character/my_character_assembled.glb
-rigfit inspect rigfit_out/my_character/assembly.json
+# Inspect any GLB/OBJ mesh or a PartFit assembly.json manifest
+partfit inspect partfit_out/my_character/my_character_assembled.glb
+partfit inspect partfit_out/my_character/assembly.json
 ```
 
 ### Settings in a file
@@ -181,11 +181,11 @@ With `--contact`, `--deform` also sets how far a part's surface may move to reso
 ## 5. Run from Python
 
 ```python
-from rigfit import assemble_scene, load_separated_assembly
+from partfit import assemble_scene, load_separated_assembly
 
 report = assemble_scene(
     scene_dir="my_character",
-    out_dir="rigfit_out/my_character",
+    out_dir="partfit_out/my_character",
     output_mode="both",   # "assembled" | "parts" | "both"
     part_frame="local",   # "local" | "world"
     affine=True,          # may proportions change: one value for all parts, or {"sword": False}
@@ -206,16 +206,16 @@ asset, manifest = load_separated_assembly(report["assembly_manifest"])
 To process several scenes with one `nvdiffrast` context:
 
 ```python
-from rigfit import NvDiffRenderer, assemble_scene
+from partfit import NvDiffRenderer, assemble_scene
 
 renderer = NvDiffRenderer(device="cuda")
 
 for scene in ["scene_a", "scene_b"]:
-    assemble_scene(scene, f"rigfit_out/{scene}", ren=renderer)
+    assemble_scene(scene, f"partfit_out/{scene}", ren=renderer)
 ```
 
 ## 6. Editor & Workflow Integrations
 
-- **Blender 4.2+:** Install the add-on from [`bridges/rigfit-blender/`](../bridges/rigfit-blender/README.md) to pick base/parts from the 3D Viewport and re-import the assembled GLB in one click.
-- **ComfyUI:** Load [`bridges/rigfit-comfyui/`](../bridges/rigfit-comfyui/README.md) to chain Tripo3D / Hunyuan3D / Meshy generation directly into `RigFitAssemble`.
-- **Unreal Engine:** Import the output `.glb` with [`bridges/rigfit-unreal/`](../bridges/rigfit-unreal/README.md).
+- **Blender 4.2+:** Install the add-on from [`bridges/partfit-blender/`](../bridges/partfit-blender/README.md) to pick base/parts from the 3D Viewport and re-import the assembled GLB in one click.
+- **ComfyUI:** Load [`bridges/partfit-comfyui/`](../bridges/partfit-comfyui/README.md) to chain Tripo3D / Hunyuan3D / Meshy generation directly into `PartFitAssemble`.
+- **Unreal Engine:** Import the output `.glb` with [`bridges/partfit-unreal/`](../bridges/partfit-unreal/README.md).

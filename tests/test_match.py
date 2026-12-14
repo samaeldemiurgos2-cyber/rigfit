@@ -10,7 +10,7 @@ import pytest
 torch = pytest.importorskip("torch")
 pytest.importorskip("nvdiffrast")
 
-from rigfit.pipeline import match  # noqa: E402
+from partfit.pipeline import match  # noqa: E402
 
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="needs a GPU")
@@ -34,8 +34,8 @@ def test_an_overlap_goes_to_the_part_it_looks_like(monkeypatch) -> None:
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="needs a GPU")
 def test_parts_that_look_the_same_are_told_apart_by_where_the_solved_scene_has_them(monkeypatch) -> None:
-    from rigfit.core.types import Mesh
-    from rigfit.pipeline.common import NvDiffRenderer, OrthoCamera
+    from partfit.core.types import Mesh
+    from partfit.pipeline.common import NvDiffRenderer, OrthoCamera
 
     n = 64
     monkeypatch.setattr(match, "_looks", lambda part, ren: None)

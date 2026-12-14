@@ -7,7 +7,7 @@ import pytest
 torch = pytest.importorskip("torch")
 pytest.importorskip("timm")
 
-from rigfit.pipeline import features  # noqa: E402
+from partfit.pipeline import features  # noqa: E402
 
 SIZE, PATCH = 64, 8
 RED, BLUE, GREY = (1.0, 0.0, 0.0), (0.0, 0.0, 1.0), (0.5, 0.5, 0.5)

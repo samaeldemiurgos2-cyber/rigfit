@@ -10,15 +10,15 @@ import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
 
-from rigfit import (
+from partfit import (
     GltfCodec,
     PartExportInfo,
     export_assembled_glb,
     export_separated_parts,
     load_separated_assembly,
 )
-from rigfit.core.transforms import transform_mesh
-from rigfit.pipeline.export import (
+from partfit.core.transforms import transform_mesh
+from partfit.pipeline.export import (
     GLTF_TO_SOLVER,
     SOLVER_TO_GLTF,
     compute_layer_indices,
@@ -65,7 +65,7 @@ def _build_demo_parts(box):
         "cape": PartExportInfo(kinematic_class="deformable", deformed=True, rotation_solver=r_cape),
         "pauldron": PartExportInfo(rotation_solver=r_pauldron),
     }
-    # layer_edges use RigFit's (outer, inner) convention: pauldron is worn over cape
+    # layer_edges use PartFit's (outer, inner) convention: pauldron is worn over cape
     layer_edges = [("pauldron", "cape")]
     return parts, part_info, layer_edges
 

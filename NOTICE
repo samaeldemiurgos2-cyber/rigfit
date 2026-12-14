@@ -1,11 +1,11 @@
-rigfit
-Copyright 2026 rigfit contributors
+partfit
+Copyright 2026 partfit contributors
 Licensed under the Apache License, Version 2.0.
 
 Third-party runtime notes:
 - GPU differentiable rendering uses nvdiffrast (NVlabs/nvdiffrast), which is
   installed separately by the user under NVIDIA's Source Code License
   (non-commercial research).
-- The optional Blender add-on in bridges/rigfit-blender is licensed separately
-  under GPL-3.0-or-later and communicates with rigfit strictly as an external
+- The optional Blender add-on in bridges/partfit-blender is licensed separately
+  under GPL-3.0-or-later and communicates with partfit strictly as an external
   subprocess.

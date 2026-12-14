@@ -12,8 +12,8 @@ pytest.importorskip("nvdiffrast")
 
 from types import SimpleNamespace  # noqa: E402
 
-from rigfit.pipeline import common as C  # noqa: E402
-from rigfit.pipeline import grounding as G  # noqa: E402
+from partfit.pipeline import common as C  # noqa: E402
+from partfit.pipeline import grounding as G  # noqa: E402
 
 
 @pytest.fixture

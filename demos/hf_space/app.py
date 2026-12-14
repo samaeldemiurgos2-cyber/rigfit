@@ -1,4 +1,4 @@
-"""Hugging Face Gradio Space for RigFit — Concept-Guided 3D Assembly."""
+"""Hugging Face Gradio Space for PartFit — Concept-Guided 3D Assembly."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ import numpy as np
 import trimesh
 from PIL import Image, ImageDraw
 
-from rigfit.codecs.gltf import GltfCodec
+from partfit.codecs.gltf import GltfCodec
 
 try:
     import gradio as gr
@@ -72,7 +72,7 @@ def _runtime_status() -> tuple[bool, str]:
 
 
 def inspect_glb(path: str | Path) -> dict[str, Any]:
-    """Inspect a glTF/GLB file using RigFit's pure-Python codec."""
+    """Inspect a glTF/GLB file using PartFit's pure-Python codec."""
     asset = GltfCodec().read(Path(path))
     meshes = [
         {
@@ -108,7 +108,7 @@ def generate_synthetic_example(
     work_dir: Path | None = None,
 ) -> tuple[str, list[str], dict[str, str], str]:
     """Generate a synthetic base mesh, 2 unplaced parts, and 4 turnaround PNGs."""
-    root = Path(work_dir) if work_dir is not None else Path(tempfile.mkdtemp(prefix="rigfit_demo_"))
+    root = Path(work_dir) if work_dir is not None else Path(tempfile.mkdtemp(prefix="partfit_demo_"))
     ex_dir = root / "synthetic_example"
     views_dir = ex_dir / "views"
     views_dir.mkdir(parents=True, exist_ok=True)
@@ -192,7 +192,7 @@ def stage_scene_directory(
     up_axis: str = "+Y",
     forward_axis: str = "+Z",
 ) -> Path:
-    """Stage base.glb, parts_raw/, views/, and meta.json for RigFit assembly."""
+    """Stage base.glb, parts_raw/, views/, and meta.json for PartFit assembly."""
     if up_axis not in VALID_AXES or forward_axis not in VALID_AXES or up_axis[1] == forward_axis[1]:
         raise ValueError(f"Invalid orthogonal axis pair: up={up_axis!r}, forward={forward_axis!r}")
 
@@ -232,7 +232,7 @@ def stage_scene_directory(
 
 
 def _load_assemble_scene():
-    from rigfit.pipeline.pipeline import assemble_scene
+    from partfit.pipeline.pipeline import assemble_scene
 
     return assemble_scene
 
@@ -251,7 +251,7 @@ def run_assembly(
     contact: bool = False,
     work_dir: Path | None = None,
 ) -> tuple[str | None, str | None, str, dict[str, Any]]:
-    """Run RigFit on uploaded assets."""
+    """Run PartFit on uploaded assets."""
     ok, status_msg = _runtime_status()
     if not ok:
         return None, None, f"### GPU Runtime Unavailable\n\n{status_msg}", {
@@ -270,7 +270,7 @@ def run_assembly(
             {"status": "error", "available": True, "message": "Missing base or part GLBs."},
         )
 
-    root = Path(work_dir) if work_dir is not None else Path(tempfile.mkdtemp(prefix="rigfit_run_"))
+    root = Path(work_dir) if work_dir is not None else Path(tempfile.mkdtemp(prefix="partfit_run_"))
     scene_dir = root / "scene"
     out_dir = root / "output"
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -321,14 +321,14 @@ def run_assembly(
 def build_demo():
     """Construct the Gradio Blocks app."""
     if gr is None:
-        raise RuntimeError("Gradio is required to launch the RigFit Space UI (`pip install gradio`).")
+        raise RuntimeError("Gradio is required to launch the PartFit Space UI (`pip install gradio`).")
 
     ok, runtime_msg = _runtime_status()
     badge = f"**Runtime:** {runtime_msg}" if ok else f"**Runtime notice:** {runtime_msg}"
 
-    with gr.Blocks(title="RigFit — Concept-Guided 3D Assembly") as blocks:
+    with gr.Blocks(title="PartFit — Concept-Guided 3D Assembly") as blocks:
         gr.Markdown(
-            "# 🦾 RigFit — Concept-Guided 3D Assembly\n"
+            "# 🦾 PartFit — Concept-Guided 3D Assembly\n"
             "Assemble unplaced 3D parts onto any base mesh guided by turnaround concept art.\n\n"
             f"{badge}"
         )

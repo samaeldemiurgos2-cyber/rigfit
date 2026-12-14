@@ -10,11 +10,11 @@ import pytest
 torch = pytest.importorskip("torch")
 pytest.importorskip("nvdiffrast")
 
-from rigfit.core.types import Animation, Asset, Mesh, Track  # noqa: E402
-from rigfit.pipeline.calibrate import CalibratedConceptView, picture  # noqa: E402
-from rigfit.pipeline.common import OrthoCamera  # noqa: E402
-from rigfit.pipeline.reshape import aim  # noqa: E402
-from rigfit.pipeline.warp import stretch_asset, stretch_pictures  # noqa: E402
+from partfit.core.types import Animation, Asset, Mesh, Track  # noqa: E402
+from partfit.pipeline.calibrate import CalibratedConceptView, picture  # noqa: E402
+from partfit.pipeline.common import OrthoCamera  # noqa: E402
+from partfit.pipeline.reshape import aim  # noqa: E402
+from partfit.pipeline.warp import stretch_asset, stretch_pictures  # noqa: E402
 
 needs_gpu = pytest.mark.skipif(not torch.cuda.is_available(), reason="the rasteriser needs CUDA")
 PIXELS = 128

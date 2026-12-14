@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import pytest
 
-from rigfit.cli import main
-from rigfit.config import load_config, save_config
+from partfit.cli import main
+from partfit.config import load_config, save_config
 
 FILE = """
 warp: none
@@ -42,8 +42,8 @@ def test_config_says_what_is_wrong(text, tmp_path) -> None:
 
 def test_the_command_line_comes_before_the_file_and_the_file_before_the_defaults(tmp_path, monkeypatch) -> None:
     pytest.importorskip("nvdiffrast")
-    import rigfit.pipeline.common
-    import rigfit.pipeline.pipeline
+    import partfit.pipeline.common
+    import partfit.pipeline.pipeline
 
     used = {}
 
@@ -51,8 +51,8 @@ def test_the_command_line_comes_before_the_file_and_the_file_before_the_defaults
         used.update(settings)
         return {"pair": scene_dir.name, "total_s": 0.0, "crossings_before": 0, "crossings_after": 0}
 
-    monkeypatch.setattr(rigfit.pipeline.common, "NvDiffRenderer", lambda **_: None)
-    monkeypatch.setattr(rigfit.pipeline.pipeline, "assemble_scene", assemble)
+    monkeypatch.setattr(partfit.pipeline.common, "NvDiffRenderer", lambda **_: None)
+    monkeypatch.setattr(partfit.pipeline.pipeline, "assemble_scene", assemble)
     (tmp_path / "a.yaml").write_text(FILE, encoding="utf-8")
     scene = _scene(tmp_path, "cape", "belt", "boots")
     main(["assemble", str(scene), "--config", str(tmp_path / "a.yaml"), "--deform", "cape=2", "--no-contact"])

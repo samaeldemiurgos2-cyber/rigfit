@@ -1,4 +1,4 @@
-"""Focused unit tests for the Nuclear Minimalist RigFit pipeline (no heavy bloat deps)."""
+"""Focused unit tests for the Nuclear Minimalist PartFit pipeline (no heavy bloat deps)."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from rigfit.core.types import Mesh
+from partfit.core.types import Mesh
 
 
 def _require_torch() -> None:
@@ -16,9 +16,9 @@ def _require_torch() -> None:
 
 
 def test_zero_banned_external_dependencies_across_src() -> None:
-    """Verify ZERO imports of removed heavyweight dependencies anywhere in src/rigfit/."""
+    """Verify ZERO imports of removed heavyweight dependencies anywhere in src/partfit/."""
     banned = {"cv2", "huggingface_hub", "ipctk", "fast_simplification", "fal_client", "google"}  # timm is back: features.py; so is transformers: segment.py, only where no hosted SAM is set up
-    src_root = Path(__file__).resolve().parent.parent / "src" / "rigfit"
+    src_root = Path(__file__).resolve().parent.parent / "src" / "partfit"
     found: list[tuple[str, str]] = []
     for p in src_root.rglob("*.py"):
         tree = ast.parse(p.read_text(encoding="utf-8"))
@@ -39,7 +39,7 @@ def test_cardinal_cameras_right_handed_and_projection_consistent() -> None:
     _require_torch()
     import torch
 
-    from rigfit.pipeline.common import OrthoCamera, build_cardinal_axes
+    from partfit.pipeline.common import OrthoCamera, build_cardinal_axes
 
     rng = np.random.default_rng(123)
     pts = rng.uniform(-0.8, 0.8, size=(32, 3)).astype(np.float32)
@@ -61,7 +61,7 @@ def test_cardinal_cameras_right_handed_and_projection_consistent() -> None:
 
 def test_pure_scipy_foreground_mask_and_numpy_proxy_simplification() -> None:
     _require_torch()
-    from rigfit.pipeline.common import extract_foreground_mask, simplify_mesh_proxy
+    from partfit.pipeline.common import extract_foreground_mask, simplify_mesh_proxy
 
     # Border-connected gray studio background with centered colored object + tiny speckle
     img = np.full((64, 64, 3), 240, dtype=np.uint8)
@@ -89,7 +89,7 @@ def test_pure_scipy_foreground_mask_and_numpy_proxy_simplification() -> None:
 
 def test_transform_mesh_aniso_tangent_and_scene_normalization() -> None:
     _require_torch()
-    from rigfit.pipeline.common import (
+    from partfit.pipeline.common import (
         CANONICAL_BASE_DIAG,
         compute_scene_normalization,
         transform_mesh_aniso,
@@ -116,8 +116,8 @@ def test_transform_mesh_aniso_tangent_and_scene_normalization() -> None:
 
 def test_rotations_and_stage5_topo_order_and_uv_welding() -> None:
     _require_torch()
-    from rigfit.pipeline.deform import _topological_order, _weld_and_adj
-    from rigfit.pipeline.solve_pose import _rotations
+    from partfit.pipeline.deform import _topological_order, _weld_and_adj
+    from partfit.pipeline.solve_pose import _rotations
 
     rots = _rotations(576)
     assert np.allclose(rots @ rots.transpose(0, 2, 1), np.eye(3), atol=1e-5) and np.allclose(np.linalg.det(rots), 1.0, atol=1e-5)
@@ -140,8 +140,8 @@ def test_a_turned_part_fills_the_same_box() -> None:
     _require_torch()
     import torch
 
-    from rigfit.pipeline.common import rodrigues_t
-    from rigfit.pipeline.solve_pose import _turned
+    from partfit.pipeline.common import rodrigues_t
+    from partfit.pipeline.solve_pose import _turned
 
     verts = torch.rand(50, 3, generator=torch.Generator().manual_seed(0)) * torch.tensor([1.0, 2.0, 4.0]) + torch.tensor([3.0, -1.0, 0.5])
     R, scale, shift = rodrigues_t(torch.tensor([[0.3, -0.5, 0.2]]))[0], torch.tensor([0.9, 1.1, 1.3]), torch.tensor([0.1, 0.2, -0.3])
@@ -166,7 +166,7 @@ def test_rodrigues_t_exact_gradient_at_zero_and_sobel_corr_edge_cases() -> None:
     _require_torch()
     import torch
 
-    from rigfit.pipeline.common import rodrigues_t, sobel_corr
+    from partfit.pipeline.common import rodrigues_t, sobel_corr
 
     # Taylor-safe rodrigues_t must match exact dR/d(aa)|_{aa=0} = K(e_i) (no zero-gradient clamp deadzone)
     aa = torch.zeros(3, dtype=torch.float64, requires_grad=True)
@@ -186,9 +186,9 @@ def test_rodrigues_t_exact_gradient_at_zero_and_sobel_corr_edge_cases() -> None:
 
 def test_analytical_ortho_visual_hull_bbox_recovers_3d_box() -> None:
     _require_torch()
-    from rigfit.pipeline.calibrate import CalibratedConceptView
-    from rigfit.pipeline.common import OrthoCamera, build_cardinal_axes
-    from rigfit.pipeline.solve_pose import _visual_hull_bbox
+    from partfit.pipeline.calibrate import CalibratedConceptView
+    from partfit.pipeline.common import OrthoCamera, build_cardinal_axes
+    from partfit.pipeline.solve_pose import _visual_hull_bbox
 
     up, fwd = np.array([0.0, 0.0, 1.0]), np.array([0.0, -1.0, 0.0])
     axes = build_cardinal_axes(up, fwd)
@@ -216,8 +216,8 @@ def test_models_are_coloured_by_every_material_and_however_few_triangles_they_ha
 
     from PIL import Image
 
-    from rigfit.core.types import Material, Texture
-    from rigfit.pipeline import common as C
+    from partfit.core.types import Material, Texture
+    from partfit.pipeline import common as C
 
     picture, png = Image.new("RGB", (64, 64), (255, 0, 0)), io.BytesIO()
     picture.paste((0, 255, 0), (32, 0, 64, 64))
@@ -238,8 +238,8 @@ def test_the_base_is_found_wherever_it_stands_in_a_picture() -> None:
     import torch
     from scipy.ndimage import distance_transform_edt, gaussian_filter
 
-    from rigfit.pipeline.calibrate import _everywhere
-    from rigfit.pipeline.common import sobel_xy
+    from partfit.pipeline.calibrate import _everywhere
+    from partfit.pipeline.common import sobel_xy
 
     R, rng = 64, np.random.default_rng(0)
     colour = gaussian_filter(rng.random((R, R, 3)), (2, 2, 0)).astype(np.float32)
@@ -257,8 +257,8 @@ def test_a_part_may_not_hide_beyond_the_picture_unless_the_subject_goes_on_there
     _require_torch()
     import torch
 
-    from rigfit.pipeline.common import OrthoCamera
-    from rigfit.pipeline.solve_pose import _beyond
+    from partfit.pipeline.common import OrthoCamera
+    from partfit.pipeline.solve_pose import _beyond
 
     cam = OrthoCamera("front", np.float32([1, 0, 0]), np.float32([0, 1, 0]), np.float32([0, 0, -1]), np.zeros(3, np.float32), px_per_m=32.0, img_size=64)  # it sees x and y from -1 to 1
     points = torch.tensor([[[0.0, 0.0, 0.0]], [[2.0, 0.0, 0.0]], [[-2.0, 0.0, 0.0]]])  # in the picture, beyond its right edge, beyond its left edge

@@ -1,20 +1,20 @@
 # Benchmarks
 
-`rigfit` on eleven public scenes of AI-generated concept views and Tripo H3.5 PBR parts: characters, creatures, a mech, a vehicle, a spacecraft and furniture, 3 to 6 parts each, all with the same settings.
+`partfit` on eleven public scenes of AI-generated concept views and Tripo H3.5 PBR parts: characters, creatures, a mech, a vehicle, a spacecraft and furniture, 3 to 6 parts each, all with the same settings.
 
 ## Visual Comparisons
 
 ### Humanoid Ranger
 
-![Ranger comparison across Concept, RigFit (Ours), Raw, Blender SW+DT, and RSWT+ARAP](img/compare_ranger.jpg)
+![Ranger comparison across Concept, PartFit (Ours), Raw, Blender SW+DT, and RSWT+ARAP](img/compare_ranger.jpg)
 
 ### Quadruped Warhorse
 
-![Warhorse comparison across Concept, RigFit (Ours), Raw, Blender SW+DT, and RSWT+ARAP](img/compare_warhorse.jpg)
+![Warhorse comparison across Concept, PartFit (Ours), Raw, Blender SW+DT, and RSWT+ARAP](img/compare_warhorse.jpg)
 
 ### Mech Walker
 
-![Mech comparison across Concept, RigFit (Ours), Raw, Blender SW+DT, and RSWT+ARAP](img/compare_mech.jpg)
+![Mech comparison across Concept, PartFit (Ours), Raw, Blender SW+DT, and RSWT+ARAP](img/compare_mech.jpg)
 
 ## Match to the Views
 
@@ -22,7 +22,7 @@ How well every part covers the pixels that the concept views give it: intersecti
 
 | Method | Ranger ↑ | Warhorse ↑ | Mech ↑ | Notes |
 |---|---:|---:|---:|---|
-| **RigFit (Ours)** | **0.85** | **0.79** | **0.78** | Mean of three runs |
+| **PartFit (Ours)** | **0.85** | **0.79** | **0.78** | Mean of three runs |
 | Raw Placement | 0.20 | 0.12 | 0.16 | Initial placement with severe clipping and mis-scaling |
 | Blender SW + DT | 0.32 | 0.22 | 0.11 | Shrinkwrap crushes armor plates and cloth straight into the base mesh |
 | RSWT + ARAP | 0.27 | 0.09 | 0.16 | Severe clipping and 106%–210% surface strain |
@@ -62,19 +62,19 @@ Exact bidirectional edge-triangle intersections against the full base mesh and b
 
 | Method | Ranger ↓ | Warhorse ↓ | Mech ↓ |
 |---|---:|---:|---:|
-| RigFit (Ours) | 62,592 | 13,354 | 16,735 |
-| RigFit (Ours), `--contact` | 42,712 | 6,289 | 14,748 |
+| PartFit (Ours) | 62,592 | 13,354 | 16,735 |
+| PartFit (Ours), `--contact` | 42,712 | 6,289 | 14,748 |
 | Raw Placement | 41,219 | 20,581 | 28,262 |
 | Blender SW + DT | 172,251 | 100,231 | 80,256 |
 | RSWT + ARAP | 199,525 | 31,807 | 76,865 |
 
-Parts overlap most where clothes lie on one another, as on the Ranger, and more than in v0.2 (9,985 | 10,417 | 9,080). RigFit puts what the views show first: its parts lie as close to the body and to one another as drawn, and close layers cut into each other. Most of it is out of sight, since the layers are put in the order the views show. `--contact` trades some of the match for fewer overlaps: 0.84 | 0.78 | 0.78 on the same three scenes.
+Parts overlap most where clothes lie on one another, as on the Ranger, and more than in v0.2 (9,985 | 10,417 | 9,080). PartFit puts what the views show first: its parts lie as close to the body and to one another as drawn, and close layers cut into each other. Most of it is out of sight, since the layers are put in the order the views show. `--contact` trades some of the match for fewer overlaps: 0.84 | 0.78 | 0.78 on the same three scenes.
 
 ## Dependencies
 
 | | v0.2 | v0.3 |
 |---|---:|---:|
-| Packages in `rigfit[gpu]` | 10 | 4 (`torch`, `warp-lang`, `timm`, `transformers`) |
+| Packages in `partfit[gpu]` | 10 | 4 (`torch`, `warp-lang`, `timm`, `transformers`) |
 | Lines of Python in `src/` | 12,988 | 4,709 |
 
 `nvdiffrast` is installed separately for both.

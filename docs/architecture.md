@@ -1,14 +1,14 @@
 # Architecture
 
-`rigfit` is organized into four clean layers with strict import boundaries verified in CI by `import-linter`:
+`partfit` is organized into four clean layers with strict import boundaries verified in CI by `import-linter`:
 
 ```text
-src/rigfit/
+src/partfit/
 ├── core/        # Pure NumPy/SciPy mesh types, exact predicates, transforms, topology
 ├── codecs/      # Pure-Python glTF 2.0 / GLB (skinned + PBR) and OBJ/STL codecs
 ├── pipeline/    # the assembly: cameras, parts in the views, poses, shapes, layers, export
 ├── config.py    # settings of a run, in a YAML or JSON file
-└── cli.py       # Unified CLI: `rigfit assemble` and `rigfit inspect`
+└── cli.py       # Unified CLI: `partfit assemble` and `partfit inspect`
 ```
 
 ## Layer Boundaries
@@ -17,11 +17,11 @@ Three `import-linter` contracts in `.importlinter` enforce clean separation:
 
 | Layer | Allowed | Forbidden |
 |---|---|---|
-| `rigfit.core` | Standard library, NumPy, SciPy | `codecs`, `pipeline`, `cli`, `torch`, `cv2`, `warp`, `nvdiffrast`, `bpy`, `unreal`, `bridges` |
-| `rigfit.codecs` | `rigfit.core`, `pygltflib`, `trimesh`, `Pillow` | `pipeline`, `cli`, `torch`, `cv2`, `warp`, `nvdiffrast`, `bpy`, `unreal`, `bridges` |
-| `rigfit` (wheel) | Declared Python + optional `[gpu]` deps | `bridges`, `bpy`, `unreal`, `igl`, `pymeshfix`, `ultralytics` |
+| `partfit.core` | Standard library, NumPy, SciPy | `codecs`, `pipeline`, `cli`, `torch`, `cv2`, `warp`, `nvdiffrast`, `bpy`, `unreal`, `bridges` |
+| `partfit.codecs` | `partfit.core`, `pygltflib`, `trimesh`, `Pillow` | `pipeline`, `cli`, `torch`, `cv2`, `warp`, `nvdiffrast`, `bpy`, `unreal`, `bridges` |
+| `partfit` (wheel) | Declared Python + optional `[gpu]` deps | `bridges`, `bpy`, `unreal`, `igl`, `pymeshfix`, `ultralytics` |
 
-Because `rigfit.__init__` lazily imports the GPU pipeline only when `assemble_scene` or `NvDiffRenderer` is accessed, importing `rigfit` or running `rigfit inspect` works on lightweight CPU-only environments without PyTorch or CUDA.
+Because `partfit.__init__` lazily imports the GPU pipeline only when `assemble_scene` or `NvDiffRenderer` is accessed, importing `partfit` or running `partfit inspect` works on lightweight CPU-only environments without PyTorch or CUDA.
 
 ## The Assembly Pipeline
 
@@ -73,7 +73,7 @@ Brings every fitted part back to world space and writes either one modular `.glb
 
 ## Host Bridges
 
-Editor integrations live outside `src/rigfit/` under `bridges/` and communicate strictly via GLB files or subprocess calls:
-- `bridges/rigfit-blender/` — GPL-3.0-or-later Blender 4.2+ extension calling `python -m rigfit.cli assemble` in an isolated subprocess.
-- `bridges/rigfit-comfyui/` — Apache-2.0 ComfyUI custom nodes (`RigFitAssemble`, `RigFitScanMeshFolder`).
-- `bridges/rigfit-unreal/` — Apache-2.0 Unreal Editor Interchange glTF import helper.
+Editor integrations live outside `src/partfit/` under `bridges/` and communicate strictly via GLB files or subprocess calls:
+- `bridges/partfit-blender/` — GPL-3.0-or-later Blender 4.2+ extension calling `python -m partfit.cli assemble` in an isolated subprocess.
+- `bridges/partfit-comfyui/` — Apache-2.0 ComfyUI custom nodes (`PartFitAssemble`, `PartFitScanMeshFolder`).
+- `bridges/partfit-unreal/` — Apache-2.0 Unreal Editor Interchange glTF import helper.
