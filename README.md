@@ -18,8 +18,7 @@ https://github.com/user-attachments/assets/eefd81e3-84b7-4841-ba00-e34dd623e0f0
 
 ## News
 
-- [2026/12/14] RigFit is now **PartFit**: install it again and use `partfit` in place of `rigfit`
-- [2026/12/14] **v0.3.0** improved quality (**0.56 → 0.75** avg), **3× faster** (143s → 50s), and removed 6 dependencies
+- [2026/12/14] **v0.3.0** improved quality (**0.56 → 0.75** avg), **3× faster** (143s → 50s), removed 6 dependencies, and renamed to **PartFit** (was RigFit)
 
 ---
 
