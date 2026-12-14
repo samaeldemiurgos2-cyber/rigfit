@@ -4,6 +4,7 @@ from __future__ import annotations
 import io
 import json
 from dataclasses import dataclass, make_dataclass, replace
+from functools import lru_cache
 from pathlib import Path
 from typing import Sequence
 
@@ -48,6 +49,12 @@ def _finer(v: np.ndarray, faces: np.ndarray, ids: np.ndarray, attrs: dict[str, n
         cut = np.concatenate([np.stack(t, 1) for t in ((a, ab, ca), (ab, b, bc), (ca, bc, c), (ab, bc, ca))])
         faces, ids = np.concatenate([faces[~big], cut]), np.concatenate([ids[~big], np.tile(ids[big], 4)])
     return v, faces, ids, attrs
+@lru_cache(maxsize=32)
+def _texture(data: bytes, max_res: int) -> np.ndarray:
+    """(3, h, w) a texture's colours, no larger than max_res."""
+    im = Image.open(io.BytesIO(data)).convert("RGB")
+    im.thumbnail((max_res, max_res), Image.Resampling.LANCZOS)
+    return np.moveaxis(np.asarray(im, np.float32) / 255.0, 2, 0)
 def vertex_colors(mesh: Mesh, faces: np.ndarray, ids: np.ndarray, attrs: dict[str, np.ndarray], max_res: int = 512) -> np.ndarray:
     """(n, 3) the base colour of every vertex, as glTF tells it: the texture of its material, times the material's factor, times the vertex's own colour. (The last two are linear, a texture is sRGB.)"""
     out = np.ones((len(next(iter(attrs.values()))), 3), np.float32)
@@ -56,18 +63,18 @@ def vertex_colors(mesh: Mesh, faces: np.ndarray, ids: np.ndarray, attrs: dict[st
         pbr = material.definition.get("pbrMetallicRoughness", {}) if material else {}
         out[vs] *= np.asarray(pbr.get("baseColorFactor", (1.0, 1.0, 1.0))[:3], np.float32) ** (1 / 2.2)
         if (tex := pbr.get("baseColorTexture")) is not None and (uv := attrs.get(f"TEXCOORD_{tex.get('texCoord', 0)}")) is not None:
-            im = Image.open(io.BytesIO(material.textures[tex["index"]].data)).convert("RGB")
-            im.thumbnail((max_res, max_res), Image.Resampling.LANCZOS)
-            size = np.array(im.size) - 1
-            at = np.mod(uv[vs], 1.0) * size
-            out[vs] *= np.stack([ndimage.map_coordinates(band, at.T[::-1], order=1, mode="nearest") for band in np.moveaxis(np.asarray(im, np.float32) / 255.0, 2, 0)], 1)
+            picture = _texture(material.textures[tex["index"]].data, max_res)
+            at = np.mod(uv[vs], 1.0) * (picture.shape[2] - 1, picture.shape[1] - 1)
+            out[vs] *= np.stack([ndimage.map_coordinates(band, at.T[::-1], order=1, mode="nearest") for band in picture], 1)
         if (own := attrs.get("COLOR_0")) is not None:
             out[vs] *= np.clip(own[vs, :3], 0.0, 1.0) ** (1 / 2.2)
     return out
+def _sum_at(at: np.ndarray, values: np.ndarray, n: int) -> np.ndarray:
+    """(n, 3) the sum of the values (k, 3) given to each of n places."""
+    return np.stack([np.bincount(at, weights=x, minlength=n) for x in values.T], 1)
 def compute_vertex_normals_np(verts: np.ndarray, faces: np.ndarray) -> np.ndarray:
-    fn, vn = np.cross(verts[faces[:, 1]] - verts[faces[:, 0]], verts[faces[:, 2]] - verts[faces[:, 0]]), np.zeros_like(verts, dtype=np.float64)
-    for k in range(3):
-        np.add.at(vn, faces[:, k], fn)
+    fn = np.cross(verts[faces[:, 1]] - verts[faces[:, 0]], verts[faces[:, 2]] - verts[faces[:, 0]])
+    vn = _sum_at(faces.ravel(), np.repeat(fn, 3, axis=0), len(verts))
     return np.where((ln := np.linalg.norm(vn, axis=1, keepdims=True)) > 1e-12, vn / np.maximum(ln, 1e-12), np.array([0.0, 0.0, 1.0])).astype(np.float32)
 def simplify_mesh_proxy(mesh: Mesh, target_faces: int = 10000) -> tuple[np.ndarray, np.ndarray]:
     v, f = np.ascontiguousarray(mesh.vertices, dtype=np.float64), np.ascontiguousarray(mesh.faces, dtype=np.int32)
@@ -75,9 +82,9 @@ def simplify_mesh_proxy(mesh: Mesh, target_faces: int = 10000) -> tuple[np.ndarr
         return v.astype(np.float32), f
     vmin, area = v.min(0), float(0.5 * np.linalg.norm(np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]]), axis=1).sum())
     h = max(float(np.sqrt(2.0 * max(area, 1e-12) / max(target_faces, 64))), float(np.max(v.max(0) - vmin)) / 256.0, 1e-6)
-    _, inv, cnt = np.unique(np.floor((v - vmin) / h).astype(np.int64), axis=0, return_inverse=True, return_counts=True)
-    vc, fc = np.zeros((len(cnt), 3), dtype=np.float64), inv[f]
-    np.add.at(vc, inv, v)
+    cell = np.floor((v - vmin) / h).astype(np.int64)
+    _, inv, cnt = np.unique(np.ravel_multi_index(cell.T, cell.max(0) + 1), return_inverse=True, return_counts=True)
+    vc, fc = _sum_at(inv, v, len(cnt)), inv[f]
     fc = fc[(fc[:, 0] != fc[:, 1]) & (fc[:, 1] != fc[:, 2]) & (fc[:, 2] != fc[:, 0])]
     return (v.astype(np.float32), f) if len(fc) < 16 else (np.ascontiguousarray(vc / cnt[:, None], dtype=np.float32), np.ascontiguousarray(fc, dtype=np.int32))
 def extract_foreground_mask(rgb: np.ndarray) -> np.ndarray:

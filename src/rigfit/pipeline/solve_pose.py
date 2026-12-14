@@ -37,6 +37,15 @@ def _rsz_2d(xs: list[torch.Tensor], res: int, mode: str = "nearest") -> torch.Te
     return F.interpolate(torch.stack(xs).unsqueeze(1), (res, res), mode=mode, **kw)[:, 0]
 def _rsz_rgb(xs: list[torch.Tensor], res: int) -> torch.Tensor:
     return F.interpolate(torch.stack(xs).permute(0, 3, 1, 2), (res, res), mode="bilinear", align_corners=False).permute(0, 2, 3, 1)
+def _beyond(points: torch.Tensor, cams: list[C.OrthoCamera], outside: torch.Tensor) -> torch.Tensor:
+    """(K,) how far K sets of points (K, N, 3) lie beyond the pictures' frames on average, in widths of a picture. A picture goes on as it is at its edge: where
+    the subject itself is cut off there, `outside` (V, H, W) not being positive, it may well go on."""
+    far = points.new_zeros(len(points))
+    for cam, sdf in zip(cams, outside):
+        at = cam.world_to_clip(points)[..., :2]
+        edge = F.grid_sample(sdf[None, None], at.clamp(-1.0, 1.0)[None], padding_mode="border", align_corners=False)[0, 0]
+        far = far + (0.5 * F.relu(at.abs() - 1.0).sum(-1) * (edge > 0)).mean(1)
+    return far / len(cams)
 def _visual_hull_bbox(views: dict[str, CalibratedConceptView], masks: dict[str, np.ndarray], b_min: np.ndarray, b_max: np.ndarray, B: np.ndarray, mid_side: float):
     ext, b_mid = np.maximum(b_max - b_min, 1e-3), 0.5 * (b_min + b_max)
     if not (vis := [vn for vn in C.CARDINAL_VIEWS if vn in views and vn in masks and int(masks[vn].sum()) >= 20]):
@@ -68,16 +77,14 @@ def _solve_single_part(pid: str, pgpu: C.GpuMesh, views: dict[str, CalibratedCon
     cams, base_ext = [views[vn].cam for vn in vnames], float(np.linalg.norm(b_max - b_min))
     hull_c, hull_ext, constr = _visual_hull_bbox(views, hull_masks, b_min, b_max, B, mid_side)
     vp, fp, vcp, nmp = pgpu.verts_proxy, pgpu.faces_proxy, pgpu.vcol_proxy, pgpu.norms_proxy
-    vc_np = vp.detach().cpu().numpy()
     def _starts(rotations: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """Every rotation in two sizes, in the middle of what is seen of the part: as large as its sides are seen on average, right if all of it is seen;
         and as large as the side seen best, since being hidden only makes a side look shorter."""
-        out = []
-        for R in rotations:
-            proj = (vc_np @ R.T) @ B
-            sides = np.clip(hull_ext[constr] / np.maximum(proj.max(0) - proj.min(0), 1e-4)[constr], 1e-3, 1e3)
-            out += [(R, s, hull_c - s * ((0.5 * (proj.min(0) + proj.max(0))) @ B.T)) for s in (np.exp(np.log(sides).mean()), sides.max())]
-        return tuple(np.stack(a).astype(np.float32) for a in zip(*out))
+        proj = vp @ torch.tensor(rotations.transpose(0, 2, 1) @ B, device=device)
+        lo, hi = (a.cpu().numpy() for a in (proj.amin(1), proj.amax(1)))
+        sides = np.clip(hull_ext[constr] / np.maximum(hi - lo, 1e-4)[:, constr], 1e-3, 1e3)
+        sizes = np.stack([np.exp(np.log(sides).mean(1)), sides.max(1)], 1).ravel()
+        return tuple(a.astype(np.float32) for a in (np.repeat(rotations, 2, 0), sizes, hull_c - sizes[:, None] * np.repeat(0.5 * (lo + hi) @ B.T, 2, 0)))
     def _prep(res: int):
         rt = _rsz_rgb([views[vn].rgb_t for vn in vnames], res)
         return (_rsz_2d([torch.tensor(masks[vn].astype(np.float32), device=device) for vn in vnames], res),
@@ -101,17 +108,15 @@ def _solve_single_part(pid: str, pgpu: C.GpuMesh, views: dict[str, CalibratedCon
             v_b, n_b = (vp[None] @ R_t.transpose(1, 2)) * s_t[:, None, None] + t_t[:, None], nmp[None] @ R_t.transpose(1, 2)
             col, alp, dep = ren.render_poses_multiview_vcol(v_b, fp, vcp, n_b, cams, resolution=128, antialias=False)
             dice, out_p, l_col, ec = _score_vis(col, alp, alp * (dep < bd128[None] + 0.015).float(), m128, o128, rgb128, sd128, gx128, gy128, 0.004, False)
+            out_p = out_p + _beyond(v_b[:, sub], cams, sd128)
             pen_sdf = F.relu(-base_bvh.query_sdf(v_b[:, sub].reshape(-1, 3))[0]).clamp(max=0.15 * base_ext).view(len(R_t), -1).mean(1) / max(base_ext, 1e-4)
             scores.append(2.1 * dice - 1.9 * l_col + 0.45 * ec - 8.0 * out_p - 0.8 * pen_sdf)
         scores = torch.cat(scores).cpu().numpy()
-    def _ang(A: np.ndarray, D: np.ndarray) -> float:
-        return float(np.arccos(np.clip((np.trace(A.T @ D) - 1.0) * 0.5, -1.0, 1.0)))
     cands: list[int] = []
+    turn = np.arccos(np.clip((np.einsum("aij,bij->ab", R_bank, R_bank) - 1.0) * 0.5, -1.0, 1.0))  # by what angle one rotation differs from another
     for idx in np.argsort(-scores):
-        if all(_ang(R_bank[idx], R_bank[c]) > 0.45 for c in cands):
+        if len(cands) < 12 and (turn[idx, cands] > 0.45).all():
             cands.append(idx)
-        if len(cands) == 12:
-            break
     R_cand, s_c, t_c, K = R_bank[cands], s_init[cands], t_init[cands], len(cands)
     m160, o160, rgb160, bd160, sd160, gx160, gy160 = _prep(160)
     R_base, d_aa, aniso = torch.tensor(R_cand, device=device), torch.zeros((K, 3), device=device, requires_grad=True), torch.zeros((K, 3), device=device, requires_grad=soft)
@@ -122,6 +127,7 @@ def _solve_single_part(pid: str, pgpu: C.GpuMesh, views: dict[str, CalibratedCon
         v_b, n_b = ((vp[None] * sc[:, None]) @ Rm.transpose(1, 2)) + tr[:, None], F.normalize((nmp[None] / sc[:, None]) @ Rm.transpose(1, 2), dim=-1)
         col, alp, dep = ren.render_poses_multiview_vcol(v_b, fp, vcp, n_b, cams, resolution=160, antialias=True)
         dice, out_p, l_col, ec = _score_vis(col, alp, alp * torch.sigmoid((bd160[None] - dep) / 0.008 + 1.8), m160, o160, rgb160, sd160, gx160, gy160, 0.002, True)
+        out_p = out_p + _beyond(v_b[:, sub], cams, sd160)
         l_sdf = 24.0 * (F.relu(0.002 * base_ext - warp_sdf(v_b[:, sub].reshape(-1, 3), base_bvh).view(len(Rb), -1)).clamp(max=0.25 * base_ext) ** 2).mean(1) / (base_ext ** 2)
         return 1.0 - dice, 10.0 * out_p, l_col, ec, l_sdf, 0.8 * (an ** 2).mean(1)
     for step in range(n_st):

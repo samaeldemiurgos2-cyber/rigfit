@@ -40,7 +40,8 @@ def resemblance(pictures: torch.Tensor, masks: torch.Tensor, shown: torch.Tensor
 
     Out of every picture, and out of every rendering through its camera, the square ROOM times as wide as the part's pixels is cut. A patch of the picture
     is as alike as the most similar of the nine rendered patches at and around its place, by the cosine between their features: a part that sits a little
-    off still shows the same. The answer is the mean over all patches of all pictures, by how much of each patch the part covers; zero if no picture shows it.
+    off still shows the same. The answer is the mean over a picture's patches, by how much of each the part covers, and over the pictures, by how many pixels of the
+    part each shows: one that barely shows it has little to say. Zero if no picture shows it.
     """
     size = _model(str(pictures.device))[-1]
     total, weight = pictures.new_zeros(shown.shape[0]), pictures.new_zeros(())
@@ -57,6 +58,6 @@ def resemblance(pictures: torch.Tensor, masks: torch.Tensor, shown: torch.Tensor
         covered = F.adaptive_avg_pool2d(F.grid_sample(mask[None, None].float(), square, align_corners=False), side).flatten()
         around = F.pad(seen[1:], (0, 0, 1, 1, 1, 1))
         alike = torch.stack([(around[:, i : i + side, j : j + side].flatten(1, 2) * seen[:1].flatten(1, 2)).sum(-1) for i in range(3) for j in range(3)]).amax(0)
-        total += (alike * covered).sum(1)
-        weight += covered.sum()
+        total += (alike * covered).sum(1) / covered.sum().clamp(min=1e-6) * len(ys)
+        weight += len(ys)
     return total / weight.clamp(min=1e-6)

@@ -248,3 +248,17 @@ def test_the_base_is_found_wherever_it_stands_in_a_picture() -> None:
     rgb, fg = torch.tensor(shown), torch.tensor(there)
     at = _everywhere(torch.tensor(drawn).expand(2, -1, -1, -1), torch.tensor(on).expand(2, -1, -1), rgb, fg, torch.tensor(sdf), *sobel_xy(rgb)).flatten(1).argmax(1)
     assert [((int(a) // 128 + 64) % 128 - 64, (int(a) % 128 + 64) % 128 - 64) for a in at] == moved
+
+
+def test_a_part_may_not_hide_beyond_the_picture_unless_the_subject_goes_on_there() -> None:
+    _require_torch()
+    import torch
+
+    from rigfit.pipeline.common import OrthoCamera
+    from rigfit.pipeline.solve_pose import _beyond
+
+    cam = OrthoCamera("front", np.float32([1, 0, 0]), np.float32([0, 1, 0]), np.float32([0, 0, -1]), np.zeros(3, np.float32), px_per_m=32.0, img_size=64)  # it sees x and y from -1 to 1
+    points = torch.tensor([[[0.0, 0.0, 0.0]], [[2.0, 0.0, 0.0]], [[-2.0, 0.0, 0.0]]])  # in the picture, beyond its right edge, beyond its left edge
+    outside = torch.ones(1, 64, 64)
+    outside[:, :, :32] = -1.0  # the subject fills the left half, and is cut off by the left edge
+    assert torch.allclose(_beyond(points, [cam], outside), torch.tensor([0.0, 0.5, 0.0]))
