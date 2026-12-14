@@ -1,4 +1,4 @@
-"""Stages 3+4: Analytical 3D visual-hull -> 1 batched 48-rot GPU sweep -> Top-K yaw-twin Adam -> the candidate that fits the part's pixels and looks like the pictures there."""
+"""Stages 3+4: Analytical 3D visual-hull -> a batched GPU sweep over rotations spread evenly -> Adam on the best, different ones -> the candidate that fits the part's pixels and looks like the pictures there."""
 from __future__ import annotations
 
 from collections.abc import Mapping
@@ -17,15 +17,12 @@ from rigfit.pipeline.warp_bvh import WarpMeshBVH, warp_sdf
 
 PartPose = make_dataclass("PartPose", ["name", "rotation", "scale", "translation", ("score", float, 0.0)])
 
-def _axis_rot(axis: np.ndarray, angle: float) -> np.ndarray:
-    u = C.unit(axis).astype(np.float64)
-    K = np.array([[0, -u[2], u[1]], [u[2], 0, -u[0]], [-u[1], u[0], 0]], np.float64)
-    return (np.eye(3) + np.sin(angle) * K + (1.0 - np.cos(angle)) * (K @ K)).astype(np.float32)
-def _rotation_bank_48(B: np.ndarray | None = None, sym_ax: int = 1) -> np.ndarray:
-    Bf = np.eye(3, dtype=np.float32) if B is None else B.astype(np.float32)
-    side_u, c24 = Bf[:, 0], [(Bf @ R).astype(np.float32) for R in C.generate_24_cube_rotations()]
-    sym_c = [R for R in c24 if abs(float(np.dot(R[:, sym_ax], side_u))) > 0.9]
-    return np.stack((c24 + [(_axis_rot(side_u, a) @ R).astype(np.float32) for R in sym_c for a in (np.pi / 8.0, np.pi / 4.0, 3.0 * np.pi / 8.0)])[:48], 0)
+def _rotations(n: int) -> np.ndarray:
+    """(n, 3, 3) spread evenly over all rotations: super-Fibonacci spirals (Alexa, CVPR 2022)."""
+    s = np.arange(n) + 0.5
+    r, q, a, b = np.sqrt(s / n), np.sqrt(1 - s / n), 2 * np.pi * s / 2**0.5, 2 * np.pi * s / 1.533751168755204288118041
+    x, y, z, w = r * np.sin(a), r * np.cos(a), q * np.sin(b), q * np.cos(b)
+    return np.stack([1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w), 2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w), 2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)], -1).reshape(n, 3, 3).astype(np.float32)
 def _ways_round(R: torch.Tensor, scale: torch.Tensor, shift: torch.Tensor, middle: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
     """K poses of a part (x -> (x * scale) @ R.T + shift), each as it is and turned half round about each of the part's own axes through `middle`, the
     middle of its box: (4K, 3, 3) rotations and (4K, 3) shifts, the four ways of a pose next to one another. All four fill the same box."""
@@ -69,17 +66,19 @@ def _solve_single_part(pid: str, pgpu: C.GpuMesh, views: dict[str, CalibratedCon
     vnames = [vn for vn in C.CARDINAL_VIEWS if vn in views]
     vis_v = torch.tensor([1.0 if (vn in masks and int(masks[vn].sum()) >= 20) else 0.0 for vn in vnames], device=device)
     vw = (vis_v if float(vis_v.sum()) > 0 else torch.ones(len(vnames), device=device)).view(1, len(vnames), 1, 1)
-    cams, base_ext, side_t = [views[vn].cam for vn in vnames], float(np.linalg.norm(b_max - b_min)), torch.tensor(B[:, 0], device=device, dtype=torch.float32)
+    cams, base_ext = [views[vn].cam for vn in vnames], float(np.linalg.norm(b_max - b_min))
     hull_c, hull_ext, constr = _visual_hull_bbox(views, hull_masks, b_min, b_max, B, mid_side)
     vp, fp, vcp, nmp = pgpu.verts_proxy, pgpu.faces_proxy, pgpu.vcol_proxy, pgpu.norms_proxy
     vc_np = vp.detach().cpu().numpy()
-    def _fit_st(R_arr: np.ndarray):
-        s_a, t_a = np.zeros(len(R_arr), np.float32), np.zeros((len(R_arr), 3), np.float32)
-        for k, Rk in enumerate(R_arr):
-            proj = (vc_np @ Rk.T) @ B
-            s_a[k] = float(np.exp(np.mean(np.log(np.clip(hull_ext[constr] / np.maximum(proj.max(0) - proj.min(0), 1e-4)[constr], 1e-3, 1e3)))))
-            t_a[k] = hull_c - s_a[k] * ((0.5 * (proj.min(0) + proj.max(0))) @ B.T)
-        return s_a, t_a
+    def _starts(rotations: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """Every rotation in two sizes, in the middle of what is seen of the part: as large as its sides are seen on average, right if all of it is seen;
+        and as large as the side seen best, since being hidden only makes a side look shorter."""
+        out = []
+        for R in rotations:
+            proj = (vc_np @ R.T) @ B
+            sides = np.clip(hull_ext[constr] / np.maximum(proj.max(0) - proj.min(0), 1e-4)[constr], 1e-3, 1e3)
+            out += [(R, s, hull_c - s * ((0.5 * (proj.min(0) + proj.max(0))) @ B.T)) for s in (np.exp(np.log(sides).mean()), sides.max())]
+        return tuple(np.stack(a).astype(np.float32) for a in zip(*out))
     def _prep(res: int):
         rt = _rsz_rgb([views[vn].rgb_t for vn in vnames], res)
         return (_rsz_2d([torch.tensor(masks[vn].astype(np.float32), device=device) for vn in vnames], res),
@@ -93,52 +92,39 @@ def _solve_single_part(pid: str, pgpu: C.GpuMesh, views: dict[str, CalibratedCon
         px, py = C.sobel_xy(col.reshape(-1, col.shape[2], col.shape[3], 3))
         ec = C.sobel_corr(px.view_as(alp), py.view_as(alp), gxt[None], gyt[None], wr.detach() if detach_ec else wr, (1, 2, 3), unsigned=True)
         return dice, out_p, l_col, ec
-    sax, svals = min(pgpu.sym_axes, key=pgpu.sym_axes.get), sorted(pgpu.sym_axes.values())
-    use_sym = (svals[0] < 0.015) and (svals[1] > 1.35 * svals[0]) and (abs(float(np.dot(hull_c, B[:, 0])) - mid_side) < 0.14 * base_ext)
-    R_bank = _rotation_bank_48(B, sax)
-    s_init, t_init = _fit_st(R_bank)
+    R_bank, s_init, t_init = _starts(_rotations(576))
     torch.cuda.empty_cache()  # the sweep needs gigabytes for a moment, outside torch: not on top of what the last part left in torch's cache
     m128, o128, rgb128, bd128, sd128, gx128, gy128 = _prep(128)
     sub = torch.linspace(0, len(vp) - 1, min(len(vp), 192), device=device).long()
     with torch.no_grad():
-        R_t = torch.tensor(R_bank, device=device)
-        v_b, n_b = (vp[None] @ R_t.transpose(1, 2)) * torch.tensor(s_init, device=device)[:, None, None] + torch.tensor(t_init, device=device)[:, None], nmp[None] @ R_t.transpose(1, 2)
-        col, alp, dep = ren.render_poses_multiview_vcol(v_b, fp, vcp, n_b, cams, resolution=128, antialias=False)
-        dice, out_p, l_col, ec = _score_vis(col, alp, alp * (dep < bd128[None] + 0.015).float(), m128, o128, rgb128, sd128, gx128, gy128, 0.004, False)
-        pen_sdf = F.relu(-base_bvh.query_sdf(v_b[:, sub].reshape(-1, 3))[0]).clamp(max=0.15 * base_ext).view(len(R_bank), -1).mean(1) / max(base_ext, 1e-4)
-        l_sym = (1.0 - (R_t[:, :, sax] * side_t[None]).sum(-1).abs()) if use_sym else 0.0
-        scores = (2.1 * dice - 1.9 * l_col + 0.45 * ec - 8.0 * out_p - 0.8 * pen_sdf - 0.22 * l_sym).cpu().numpy()
+        scores = []
+        for R_t, s_t, t_t in zip(*(torch.tensor(a, device=device).split(48) for a in (R_bank, s_init, t_init))):
+            v_b, n_b = (vp[None] @ R_t.transpose(1, 2)) * s_t[:, None, None] + t_t[:, None], nmp[None] @ R_t.transpose(1, 2)
+            col, alp, dep = ren.render_poses_multiview_vcol(v_b, fp, vcp, n_b, cams, resolution=128, antialias=False)
+            dice, out_p, l_col, ec = _score_vis(col, alp, alp * (dep < bd128[None] + 0.015).float(), m128, o128, rgb128, sd128, gx128, gy128, 0.004, False)
+            pen_sdf = F.relu(-base_bvh.query_sdf(v_b[:, sub].reshape(-1, 3))[0]).clamp(max=0.15 * base_ext).view(len(R_t), -1).mean(1) / max(base_ext, 1e-4)
+            scores.append(2.1 * dice - 1.9 * l_col + 0.45 * ec - 8.0 * out_p - 0.8 * pen_sdf)
+        scores = torch.cat(scores).cpu().numpy()
     def _ang(A: np.ndarray, D: np.ndarray) -> float:
         return float(np.arccos(np.clip((np.trace(A.T @ D) - 1.0) * 0.5, -1.0, 1.0)))
-    cands: list[np.ndarray] = []
+    cands: list[int] = []
     for idx in np.argsort(-scores):
-        if all(_ang(R_bank[idx], c) > 0.45 for c in cands):
-            cands.append(R_bank[idx])
-        if len(cands) == 5:
+        if all(_ang(R_bank[idx], R_bank[c]) > 0.45 for c in cands):
+            cands.append(idx)
+        if len(cands) == 12:
             break
-    R180 = _axis_rot(B[:, 1], np.pi)
-    for R_ex in [(R180 @ R).astype(np.float32) for R in list(cands[:3])]:
-        if len(cands) < 8 and all(_ang(R_ex, c) > 0.30 for c in cands):
-            cands.append(R_ex)
-    R_cand = np.stack(cands, 0)
-    s_c, t_c, K = *_fit_st(R_cand), len(R_cand)
-    with torch.no_grad():
-        vc_i = (vp[None] @ torch.tensor(R_cand, device=device).transpose(1, 2)) * torch.tensor(s_c, device=device)[:, None, None] + torch.tensor(t_c, device=device)[:, None]
-        s_c = np.where(F.relu(-base_bvh.query_sdf(vc_i[:, sub].reshape(-1, 3))[0]).view(K, -1).mean(1).cpu().numpy() > 0.008 * base_ext, s_c * 1.18, s_c).astype(np.float32)
+    R_cand, s_c, t_c, K = R_bank[cands], s_init[cands], t_init[cands], len(cands)
     m160, o160, rgb160, bd160, sd160, gx160, gy160 = _prep(160)
     R_base, d_aa, aniso = torch.tensor(R_cand, device=device), torch.zeros((K, 3), device=device, requires_grad=True), torch.zeros((K, 3), device=device, requires_grad=soft)
     log_s, trans = torch.tensor(np.log(np.clip(s_c, 1e-3, 1e3)), device=device, dtype=torch.float32, requires_grad=True), torch.tensor(t_c, device=device, requires_grad=True)
     opt, n_st, best_per, best_st = torch.optim.Adam([d_aa, log_s, trans] + ([aniso] if soft else []), lr=0.012), 60, torch.full((K,), 1e9, device=device), [t.detach().clone() for t in (d_aa, log_s, aniso, trans)]
-    w_ctr = (40.0 if not constr[0] else 6.0) if use_sym else 0.0
     def _eval(da: torch.Tensor, ls: torch.Tensor, an: torch.Tensor, tr: torch.Tensor, Rb: torch.Tensor = R_base):
         Rm, sc = C.rodrigues_t(da, max_rad=0.65) @ Rb, torch.exp(ls.clamp(-4.0, 4.0)[:, None] + an.clamp(-0.14, 0.14))
         v_b, n_b = ((vp[None] * sc[:, None]) @ Rm.transpose(1, 2)) + tr[:, None], F.normalize((nmp[None] / sc[:, None]) @ Rm.transpose(1, 2), dim=-1)
         col, alp, dep = ren.render_poses_multiview_vcol(v_b, fp, vcp, n_b, cams, resolution=160, antialias=True)
         dice, out_p, l_col, ec = _score_vis(col, alp, alp * torch.sigmoid((bd160[None] - dep) / 0.008 + 1.8), m160, o160, rgb160, sd160, gx160, gy160, 0.002, True)
         l_sdf = 24.0 * (F.relu(0.002 * base_ext - warp_sdf(v_b[:, sub].reshape(-1, 3), base_bvh).view(len(Rb), -1)).clamp(max=0.25 * base_ext) ** 2).mean(1) / (base_ext ** 2)
-        l_sym = (1.0 - (Rm[:, :, sax] * side_t[None]).sum(-1).abs()) if use_sym else torch.zeros(len(Rb), device=device)
-        l_ctr = w_ctr * (((tr * side_t[None]).sum(-1) - mid_side) / max(base_ext, 1e-4)) ** 2
-        return 1.0 - dice, 10.0 * out_p, l_col, ec, l_sdf, 0.8 * (an ** 2).mean(1) + 0.25 * l_sym + l_ctr
+        return 1.0 - dice, 10.0 * out_p, l_col, ec, l_sdf, 0.8 * (an ** 2).mean(1)
     for step in range(n_st):
         for pg in opt.param_groups:
             pg["lr"] = 0.0012 + 0.5 * (0.012 - 0.0012) * (1.0 + np.cos(np.pi * step / n_st))

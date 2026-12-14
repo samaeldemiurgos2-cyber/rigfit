@@ -47,7 +47,7 @@ Moves each concept view's camera, and brings all of them to one size, to where t
 
 ### Stages 3 and 4 — Pose of Each Part (`solve_pose.py`, `features.py`)
 - **Start:** The part's pixels in all views together give the box it fills in 3D, and with it its size and place for any rotation.
-- **Search:** 48 rotations are rendered over the base in one batch and scored by outline, colour and edges. The best ones, and some of them turned half round, go on.
+- **Search:** 576 rotations, spread evenly, are rendered over the base in two sizes each and scored by outline, colour and edges. The 12 best that differ go on. Nothing is assumed about which way round a model is given, or about its symmetry.
 - **Refine:** Rotation, size and place of all candidates are fitted at once by gradient descent through `nvdiffrast`. With `--affine` the part may also be sized along each of its axes.
 - **Choose:** Outlines tell where a part is and how large, not which way round: a part turned half round covers the same pixels. So each candidate is tried all four ways round where it stands, as fitted and turned half round about each of its own axes. Each is rendered in full detail over the base and compared with the concept views by DINOv2 patch features. The one taken has the highest product of that and of the overlap of its outline with the part's pixels.
 

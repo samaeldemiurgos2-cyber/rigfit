@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import io
-import itertools
 import json
 from dataclasses import dataclass, make_dataclass, replace
 from pathlib import Path
@@ -27,7 +26,7 @@ from rigfit.core.types import Asset, Mesh
 _C = np.array([[1, 0, 0], [0, 0, -1], [0, 1, 0]], dtype=np.float64)
 _AX = {"+X": [1, 0, 0], "-X": [-1, 0, 0], "+Y": [0, 1, 0], "-Y": [0, -1, 0], "+Z": [0, 0, 1], "-Z": [0, 0, -1]}
 CARDINAL_VIEWS, CANONICAL_BASE_DIAG = ("front", "left", "back", "right"), 2.0
-GpuMesh = make_dataclass("GpuMesh", ["name", "mesh", "mid", "extent", "verts_full", "faces_full", "norms_full", "vcol_full", "verts_proxy", "faces_proxy", "norms_proxy", "vcol_proxy", "sym_axes"])
+GpuMesh = make_dataclass("GpuMesh", ["name", "mesh", "mid", "extent", "verts_full", "faces_full", "norms_full", "vcol_full", "verts_proxy", "faces_proxy", "norms_proxy", "vcol_proxy"])
 
 def unit(v: np.ndarray) -> np.ndarray:
     return (a := np.asarray(v, dtype=np.float64)) / np.maximum(np.linalg.norm(a, axis=-1, keepdims=True), 1e-12)
@@ -107,13 +106,7 @@ def build_gpu_mesh(mesh: Mesh, name: str, center: bool = True, proxy_faces: int 
     vc_full, n_full, (vp_raw, fp) = bake_vertex_colors(mesh, tex_np, factor), compute_vertex_normals_np(v_c, f_raw), simplify_mesh_proxy(mesh, target_faces=proxy_faces)
     vp = np.ascontiguousarray(vp_raw - mid, dtype=np.float32)
     n_p, vc_p = compute_vertex_normals_np(vp, fp), np.ascontiguousarray(vc_full[cKDTree(v_c).query(vp, k=1)[1]], dtype=np.float32)
-    sub = v_c[np.linspace(0, len(v_c) - 1, min(len(v_c), 2000), dtype=int)]
-    ext_d, tr = float(np.linalg.norm(v_c.max(0) - v_c.min(0))) + 1e-6, cKDTree(sub)
-    sym = {ax: float(np.median(tr.query(np.column_stack([-sub[:, ax] if j == ax else sub[:, j] for j in range(3)]), k=1)[0]) / ext_d) for ax in (0, 1, 2)}
-    return GpuMesh(name, mesh, mid, float(np.max(v_raw.max(0) - v_raw.min(0))), *(torch.tensor(a, device=device) for a in (v_c, f_raw, n_full, vc_full, vp, fp, n_p, vc_p)), sym)
-def generate_24_cube_rotations() -> list[np.ndarray]:
-    I3 = np.eye(3, dtype=np.float32)
-    return [M for p in itertools.permutations((0, 1, 2)) for s in itertools.product((-1.0, 1.0), repeat=3) if np.linalg.det(M := I3[list(p)] * np.array(s, np.float32)[:, None]) > 0.5]
+    return GpuMesh(name, mesh, mid, float(np.max(v_raw.max(0) - v_raw.min(0))), *(torch.tensor(a, device=device) for a in (v_c, f_raw, n_full, vc_full, vp, fp, n_p, vc_p)))
 def rodrigues_t(aa: torch.Tensor, max_rad: float | None = 0.85) -> torch.Tensor:
     ang = torch.sqrt((aa * aa).sum(-1, keepdim=True) + 1e-12)
     v = aa * (max_rad * torch.tanh(ang / max(max_rad, 1e-4)) / ang) if max_rad is not None else aa

@@ -114,16 +114,17 @@ def test_transform_mesh_aniso_tangent_and_scene_normalization() -> None:
     assert np.allclose(norm.denormalize_mesh(bn).vertices, big.vertices, atol=1e-6)
 
 
-def test_rotation_bank_48_and_stage5_topo_order_and_uv_welding() -> None:
+def test_rotations_and_stage5_topo_order_and_uv_welding() -> None:
     _require_torch()
     from rigfit.pipeline.deform import _topological_order, _weld_and_adj
-    from rigfit.pipeline.solve_pose import _rotation_bank_48
+    from rigfit.pipeline.solve_pose import _rotations
 
-    rots = _rotation_bank_48()
-    assert rots.shape == (48, 3, 3)
-    for R in rots:
-        assert abs(float(np.linalg.det(R)) - 1.0) < 1e-5
-        assert np.allclose(R.T @ R, np.eye(3), atol=1e-5)
+    rots = _rotations(576)
+    assert np.allclose(rots @ rots.transpose(0, 2, 1), np.eye(3), atol=1e-5) and np.allclose(np.linalg.det(rots), 1.0, atol=1e-5)
+    any_way = np.linalg.qr(np.random.default_rng(0).normal(size=(200, 3, 3)))[0]
+    any_way *= np.linalg.det(any_way)[:, None, None]  # a turned part is never mirrored
+    turn = np.arccos(np.clip((np.einsum("aij,bij->ab", any_way, rots) - 1.0) / 2.0, -1.0, 1.0))
+    assert turn.min(1).max() < np.radians(30)  # whichever way round a part is given, one of them is near
 
     order = _topological_order(["cloak", "cuirass", "tunic", "boot_l"], [("cloak", "cuirass"), ("cloak", "tunic"), ("cuirass", "tunic")])
     assert order.index("tunic") < order.index("cuirass") < order.index("cloak")
